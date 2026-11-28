@@ -1,0 +1,17 @@
+<tr>
+  {% if can_install %}
+    <td class="patch-select">
+      {% if not installed %}
+        <input form="patch-install-form" type="checkbox" name="update" value="{{ update.update_id }}:{{ update.revision }}" aria-label="Select {{ update.title }}">
+      {% endif %}
+    </td>
+  {% endif %}
+  <th scope="row">{{ update.title }}</th>
+  <td>{{ update.kb|join:", "|default:"—" }}</td>
+  <td>{{ update.categories|join:", "|default:"—" }}</td>
+  <td>
+    {% if update.installed_at %}{{ update.installed_at|date:"j M Y, H:i:s T" }}
+    {% elif installed %}Installed <small class="secondary device-transport">Date unavailable</small>
+    {% else %}Not installed{% endif %}
+  </td>
+</tr>

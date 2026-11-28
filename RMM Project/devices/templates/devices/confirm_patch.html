@@ -1,0 +1,24 @@
+{% extends "devices/shell.html" %}
+{% block title %}Confirm patch installation{% endblock %}
+{% block workspace %}
+<div class="page-content enrollment-content">
+  <a class="back-link" href="{% url 'device-detail' device.pk %}?tab=patches">Back to patches</a>
+  <header class="page-header"><h1>Confirm patch installation</h1></header>
+  <section class="inventory-card">
+    <h2>{{ device.hostname }}</h2>
+    {% if error %}
+      <p class="patch-notice">{{ error }}</p>
+    {% else %}
+      <p>Install these Windows updates. If a restart is required, the dashboard will report it.</p>
+      <ul>
+        {% for update in updates %}<li>{{ update.title }}{% if update.kb %} · {{ update.kb|join:", " }}{% endif %}</li>{% endfor %}
+      </ul>
+      <form method="post" action="{% url 'queue-patch-install' device.pk %}">
+        {% csrf_token %}
+        {% for key in keys %}<input type="hidden" name="update" value="{{ key }}">{% endfor %}
+        <button class="primary" name="confirm" value="yes" type="submit">Install selected patches</button>
+      </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

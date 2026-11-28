@@ -1,0 +1,13 @@
+{% if device.patch_scan_error %}
+  <span class="patch-notice">Scan failed</span>
+  {% if device.patch_scan_at %}<small class="secondary device-transport">Last scan: {{ device.available_updates|length }} available</small>{% endif %}
+{% elif not device.patch_scan_at %}
+  <span class="secondary">Not scanned yet</span>
+{% elif device.patch_scan_at <= patch_scan_cutoff %}
+  <span class="patch-notice">Stale results</span>
+  <small class="secondary device-transport">Last scan: {{ device.available_updates|length }} available</small>
+{% elif device.available_updates %}
+  <span>{{ device.available_updates|length }} available</span>
+{% else %}
+  <span class="secondary">No updates available</span>
+{% endif %}

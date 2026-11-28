@@ -1,0 +1,9 @@
+[Unit]
+Description=Forward RMM backend connections to Docker loopback port
+After=docker.service
+
+[Service]
+Type=notify
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:8000
+DynamicUser=yes
+NoNewPrivileges=yes

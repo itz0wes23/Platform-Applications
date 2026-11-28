@@ -1,0 +1,11 @@
+{% load static %}
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} | Homelab RMM</title>
+  <link rel="stylesheet" href="{% static 'devices/dashboard.css' %}">
+</head>
+<body>{% block content %}{% endblock %}</body>
+</html>

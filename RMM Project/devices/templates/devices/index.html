@@ -1,0 +1,66 @@
+{% extends "devices/shell.html" %}
+{% block title %}Devices{% endblock %}
+{% block workspace %}
+<div class="page-content">
+    <header class="page-header">
+      <h1>Devices</h1>
+      <form method="post" action="{% url 'enroll-device' %}">
+        {% csrf_token %}
+        <button class="primary" type="submit">Enroll device</button>
+      </form>
+    </header>
+    <dl class="summary">
+      <div><dt>Enrolled devices</dt><dd>{{ total_devices }}</dd></div>
+      <div><dt>Devices with available updates</dt><dd>{{ devices_with_updates }}</dd></div>
+      <div><dt>Next maintenance</dt><dd class="summary-text">No schedule</dd><dd class="secondary">{{ time_zone }}</dd></div>
+    </dl>
+    <section class="panel device-list" aria-labelledby="device-list-heading">
+      <header class="panel-heading"><h2 id="device-list-heading">Enrolled devices</h2></header>
+      <form class="filters" method="get" role="search" aria-label="Filter devices">
+        <label class="visually-hidden" for="device-query">Search devices</label>
+        <input id="device-query" name="q" type="search" placeholder="Search devices" value="{{ query }}" maxlength="255">
+        <label class="visually-hidden" for="platform">Operating system</label>
+        <select id="platform" name="platform">
+          <option value="">All operating systems</option>
+          {% for value, label in platforms %}
+            <option value="{{ value }}"{% if value == selected_platform %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        <button class="outline" type="submit">Filter</button>
+        {% if query or selected_platform %}<a href="{% url 'devices' %}">Clear</a>{% endif %}
+      </form>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr><th scope="col">Device</th><th scope="col">Operating system</th><th scope="col">Status</th><th scope="col">Updates</th><th scope="col">Last seen</th></tr>
+          </thead>
+          <tbody>
+            {% for device in devices %}
+              <tr>
+                <th scope="row"><a class="device-name" href="{% url 'device-detail' device.pk %}">{{ device.hostname }}</a>{% if device.agent_version %}<br><small class="secondary">Agent {{ device.agent_version }}</small>{% endif %}</th>
+                <td>{{ device.get_platform_display }} {{ device.os_version }}</td>
+                <td>
+                  {% include "devices/status.html" %}
+                  {% if device.last_transport %}<small class="secondary device-transport">Last seen via {{ device.last_transport }}</small>{% endif %}
+                </td>
+                <td>{% include "devices/patch_status.html" %}</td>
+                <td class="device-date">{% if device.last_seen %}{{ device.last_seen|date:"j M Y, H:i T" }}{% else %}Never{% endif %}</td>
+              </tr>
+            {% empty %}
+              <tr>
+                <td colspan="5" class="empty">
+                  {% if query or selected_platform %}
+                    <strong>No matching devices</strong>
+                  {% else %}
+                    <strong>No devices enrolled</strong>
+                    <p>Devices will appear here after their first agent check-in.</p>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+</div>
+{% endblock %}

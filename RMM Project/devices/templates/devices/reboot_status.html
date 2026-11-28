@@ -1,0 +1,10 @@
+{% if reboot_required is True %}
+  <p class="patch-notice">Reboot required</p>
+{% elif reboot_required is False %}
+  <p>No reboot pending</p>
+{% else %}
+  <p class="secondary">Reboot status unavailable</p>
+{% endif %}
+{% if device.patch_scan_at and device.reboot_status %}
+  <small class="secondary">Last checked {{ device.patch_scan_at|date:"j M Y, H:i:s T" }}</small>
+{% endif %}

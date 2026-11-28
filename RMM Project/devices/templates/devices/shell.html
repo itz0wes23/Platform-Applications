@@ -1,0 +1,23 @@
+{% extends "devices/base.html" %}
+{% block content %}
+<a class="skip-link" href="#main-content">Skip to content</a>
+<div class="layout">
+  <aside class="sidebar">
+    <a class="brand" href="{% url 'devices' %}"><span class="server-icon" aria-hidden="true"></span>Homelab RMM</a>
+    <nav aria-label="Main navigation">
+      <a class="selected" href="{% url 'devices' %}"{% if request.resolver_match.url_name == 'devices' %} aria-current="page"{% endif %}>Devices</a>
+      <span aria-disabled="true">Patch policies</span>
+      <span aria-disabled="true">Run history</span>
+      <span aria-disabled="true">Settings</span>
+    </nav>
+    <form class="sidebar-footer" action="{% url 'logout' %}" method="post">
+      {% if dashboard_version %}<small>Dashboard v{{ dashboard_version }}</small>{% endif %}
+      {% csrf_token %}
+      <button class="sign-out" type="submit">Sign out</button>
+    </form>
+  </aside>
+  <main id="main-content" class="workspace">
+    {% block workspace %}{% endblock %}
+  </main>
+</div>
+{% endblock %}

@@ -1,0 +1,117 @@
+{% extends "devices/shell.html" %}
+{% block title %}{{ device.hostname }}{% endblock %}
+{% block workspace %}
+<div class="page-content">
+  <a class="back-link" href="{% url 'devices' %}">All devices</a>
+  <header class="page-header detail-header">
+    <div>
+      <h1>{{ device.hostname }}</h1>
+      <p class="page-subtitle">{% firstof inventory.os.edition device.get_platform_display %}{% if device.os_version %} · {{ device.os_version }}{% endif %}</p>
+    </div>
+    {% include "devices/status.html" %}
+  </header>
+
+  <nav class="device-tabs" aria-label="Device sections">
+    <a href="?tab=overview"{% if tab == "overview" %} aria-current="page"{% endif %}>Overview</a>
+    <a href="?tab=asset"{% if tab == "asset" %} aria-current="page"{% endif %}>Asset</a>
+    <a href="?tab=patches"{% if tab == "patches" %} aria-current="page"{% endif %}>Patches</a>
+  </nav>
+
+  {% if tab == "overview" %}
+  <dl class="summary detail-summary">
+    <div><dt>Last check-in</dt><dd class="summary-text">{% if device.last_seen %}{{ device.last_seen|date:"j M Y, H:i:s T" }}{% else %}Never{% endif %}</dd>
+      {% if device.last_transport %}<dd class="secondary">Via {{ device.last_transport }}</dd>{% endif %}</div>
+    <div><dt>Last successful inventory scan</dt><dd class="summary-text">{% if device.inventory_at %}{{ device.inventory_at|date:"j M Y, H:i:s T" }}{% else %}Pending{% endif %}</dd></div>
+    <div><dt>Agent version</dt><dd class="summary-text">{{ device.agent_version|default:"Unavailable" }}</dd></div>
+  </dl>
+
+  <section class="inventory-card inventory-table" aria-labelledby="agent-update-heading">
+    <h2 id="agent-update-heading">Agent software</h2>
+    {% if agent_release %}<p>Published release {{ agent_release.version }}</p>{% endif %}
+    {% if agent_update %}
+      <p>Update to {{ agent_update.version }} · {{ agent_update.status|capfirst }}</p>
+      {% if agent_update.error %}<p class="patch-notice">{{ agent_update.error }}</p>{% endif %}
+    {% endif %}
+    {% if can_update_agent %}
+      <form method="post" action="{% url 'queue-agent-update' device.pk %}">
+        {% csrf_token %}
+        <button class="primary download-button" type="submit">Update agent</button>
+      </form>
+    {% elif not agent_release %}
+      <p class="secondary">No signed release is published.</p>
+    {% endif %}
+  </section>
+
+  <section class="inventory-card">
+    <h2>Reboot status</h2>
+    {% include "devices/reboot_status.html" %}
+  </section>
+  {% elif tab == "asset" %}
+  {% if device.inventory_at %}
+    <p class="inventory-time">Last successful inventory scan {{ device.inventory_at|date:"j M Y, H:i:s T" }}</p>
+    <nav class="section-nav" aria-label="Inventory sections">
+      <a href="#overview">Overview</a><a href="#drives">Drives</a><a href="#applications">Applications</a><a href="#printers">Printers</a>
+    </nav>
+    <div class="inventory-grid" id="overview">
+      <section class="inventory-card">
+        <h2>System</h2>
+        <dl class="inventory-details">
+          <dt>Windows edition</dt><dd>{{ inventory.os.edition|default:"Unavailable" }}</dd>
+          <dt>Version</dt><dd>{{ inventory.os.version|default:"Unavailable" }}{% if inventory.os.build %} · build {{ inventory.os.build }}{% endif %}</dd>
+          <dt>Architecture</dt><dd>{{ inventory.os.architecture|default:"Unavailable" }}</dd>
+          <dt>Manufacturer and model</dt><dd>{{ inventory.hardware.manufacturer }} {{ inventory.hardware.model }}</dd>
+          <dt>Motherboard</dt><dd>{{ inventory.hardware.board|default:"Unavailable" }}</dd>
+          <dt>BIOS</dt><dd>{{ inventory.hardware.bios|default:"Unavailable" }}</dd>
+        </dl>
+      </section>
+      <section class="inventory-card">
+        <h2>Processing and memory</h2>
+        <dl class="inventory-details">
+          <dt>Total memory</dt><dd>{{ inventory.hardware.ram_gib }} GiB</dd>
+          {% for cpu in inventory.cpus %}
+            <dt>Processor {{ forloop.counter }}</dt><dd>{{ cpu.name }}<small class="secondary">{{ cpu.cores }} cores · {{ cpu.logical }} logical processors</small></dd>
+          {% endfor %}
+          {% for module in inventory.memory %}
+            <dt>{{ module.slot|default:"Memory module" }}</dt><dd>{{ module.capacity_gib }} GiB{% if module.speed %} · {{ module.speed }} MT/s{% endif %}</dd>
+          {% endfor %}
+        </dl>
+      </section>
+    </div>
+    <section class="panel inventory-table" id="drives">
+      <header class="panel-heading"><h2>Local drives</h2></header>
+      <div class="table-scroll"><table>
+        <thead><tr><th scope="col">Drive</th><th scope="col">Capacity</th><th scope="col">Free space</th></tr></thead>
+        <tbody>{% for disk in inventory.disks %}
+          <tr><th scope="row">{{ disk.drive }}</th><td>{{ disk.size_gib }} GiB</td><td>{{ disk.free_gib }} GiB</td></tr>
+        {% empty %}<tr><td colspan="3" class="table-empty">No drives reported.</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </section>
+    <section class="panel inventory-table" id="applications">
+      <header class="panel-heading"><h2>Installed applications</h2><span class="count-chip">{{ inventory.apps|length }}</span></header>
+      <div class="table-scroll"><table>
+        <thead><tr><th scope="col">Application</th><th scope="col">Version</th><th scope="col">Publisher</th></tr></thead>
+        <tbody>{% for app in inventory.apps %}
+          <tr><th scope="row">{{ app.name }}</th><td>{{ app.version|default_if_none:"—" }}</td><td>{{ app.publisher|default_if_none:"—" }}</td></tr>
+        {% empty %}<tr><td colspan="3" class="table-empty">No machine-wide applications reported.</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </section>
+    <section class="panel inventory-table" id="printers">
+      <header class="panel-heading"><h2>Printers</h2><span class="count-chip">{{ inventory.printers|length }}</span></header>
+      <div class="table-scroll"><table>
+        <thead><tr><th scope="col">Printer</th><th scope="col">Driver</th><th scope="col">Port</th></tr></thead>
+        <tbody>{% for printer in inventory.printers %}
+          <tr><th scope="row">{{ printer.name }}</th><td>{{ printer.driver }}</td><td>{{ printer.port }}</td></tr>
+        {% empty %}<tr><td colspan="3" class="table-empty">No printers reported.</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </section>
+  {% else %}
+    <section class="panel empty">
+      <h2>Waiting for asset inventory</h2>
+      <p>Results will appear here after the device completes its first inventory scan.</p>
+    </section>
+  {% endif %}
+  {% else %}
+    {% include "devices/patches.html" %}
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,94 @@
+{% load static %}
+<section class="inventory-card scan-request" aria-labelledby="scan-request-heading">
+  <div>
+    <h2 id="scan-request-heading">Patch discovery</h2>
+    {% if scan_job_timed_out %}
+      <p class="patch-notice">Failed: the device did not return a scan result within 15 minutes.</p>
+    {% elif scan_job %}
+      <p>Last request: <strong>{{ scan_job.status|capfirst }}</strong></p>
+      {% if scan_job.error %}<p class="patch-notice">{{ scan_job.error }}</p>{% endif %}
+    {% endif %}
+    {% if not can_scan_now %}
+      <p class="secondary">Update the Windows agent to v0.2.19 to request a scan.</p>
+    {% elif not scan_dispatcher_ready %}
+      <p class="patch-notice">Scan dispatcher unavailable. Check the Homelab RMM Scan Dispatcher service on the device.</p>
+      {% if device.patch_dispatcher_seen_at %}
+        <p class="secondary">Last dispatcher check-in {{ device.patch_dispatcher_seen_at|date:"j M Y, H:i:s T" }}</p>
+      {% endif %}
+    {% elif scan_job.status == "queued" %}
+      <p class="secondary">Waiting for the device to start the scan.</p>
+    {% endif %}
+  </div>
+  {% if can_scan_now %}
+    <form method="post" action="{% url 'queue-patch-scan' device.pk %}">
+      {% csrf_token %}
+      <button class="primary" type="submit"{% if scan_in_progress or not scan_dispatcher_ready %} disabled{% endif %}>Scan now</button>
+    </form>
+  {% endif %}
+</section>
+<div class="inventory-grid">
+  <section class="inventory-card">
+    <h2>Windows update scan</h2>
+    {% include "devices/patch_status.html" %}
+    {% if device.patch_scan_at %}<p class="secondary">Last successful scan {{ device.patch_scan_at|date:"j M Y, H:i:s T" }}</p>{% endif %}
+    {% if device.patch_scan_error %}<p class="patch-notice">{{ device.patch_scan_error }}</p>{% endif %}
+  </section>
+  <section class="inventory-card">
+    <h2>Reboot status</h2>
+    {% include "devices/reboot_status.html" %}
+  </section>
+</div>
+<section class="panel inventory-table" aria-labelledby="patches-heading">
+  <header class="panel-heading">
+    <h2 id="patches-heading">Windows patches</h2>
+    {% if can_install %}
+      <form id="patch-install-form" class="patch-install-controls" method="post" action="{% url 'queue-patch-install' device.pk %}">
+        {% csrf_token %}
+        <output id="patch-selection-count" aria-live="polite"></output>
+        <button class="primary" type="submit">Patch now</button>
+      </form>
+      <script src="{% static 'devices/patches.js' %}" defer></script>
+    {% else %}
+      <div class="patch-install-controls">
+        <button class="primary" type="button" disabled aria-describedby="patch-install-blocker">Patch now</button>
+      </div>
+    {% endif %}
+  </header>
+  {% if install_blocker %}<p id="patch-install-blocker" class="patch-meta">{{ install_blocker }}</p>{% endif %}
+  <div class="table-scroll"><table>
+    <thead><tr>{% if can_install %}<th class="patch-select" scope="col"><span class="visually-hidden">Select</span></th>{% endif %}<th scope="col">Name</th><th scope="col">KB</th><th scope="col">Category</th><th scope="col">Installation status</th></tr></thead>
+    <tbody>
+      {% for update in device.available_updates %}
+        {% include "devices/patch_row.html" with installed=False %}
+      {% endfor %}
+      {% for update in installed_updates %}
+        {% include "devices/patch_row.html" with installed=True %}
+      {% endfor %}
+      {% if not device.available_updates and not installed_updates %}
+        <tr><td colspan="{% if can_install %}5{% else %}4{% endif %}" class="table-empty">No patches reported.</td></tr>
+      {% endif %}
+    </tbody>
+  </table></div>
+</section>
+
+
+{% if install_job %}
+<section class="panel inventory-table" aria-labelledby="patch-install-heading">
+  <header class="panel-heading"><h2 id="patch-install-heading">Last patch installation</h2><strong>{{ install_job.status|capfirst }}</strong></header>
+  {% if install_job.error or install_job.reboot_required %}
+    <div class="patch-meta">
+      {% if install_job.error %}<p class="patch-notice">{{ install_job.error }}</p>{% endif %}
+      {% if install_job.reboot_required %}<p class="patch-notice">Reboot required after installation</p>{% endif %}
+    </div>
+  {% endif %}
+  <div class="table-scroll"><table>
+    <thead><tr><th scope="col">Update</th><th scope="col">Result</th><th scope="col">Details</th></tr></thead>
+    <tbody>{% for selected, result in install_rows %}
+      <tr><th scope="row">{{ selected.title }}</th>
+        <td>{% if result.status == "already_installed" %}Already installed{% elif result %}{{ result.status|capfirst }}{% else %}{{ install_job.status|capfirst }}{% endif %}</td>
+        <td>{% if result %}{{ result.message }}{% if result.hresult %} (HRESULT {{ result.hresult }}){% endif %}{% endif %}</td>
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
