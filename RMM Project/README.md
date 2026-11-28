@@ -149,7 +149,7 @@ Upgrade the dashboard and Windows agent to v0.2.10. The server applies migration
 
 The search uses the device's configured Windows Update source and reports applicable, visible software updates. Drivers and update installation are outside this release. Click the device name to see update titles, KB references, categories, severity, and the last successful scan. A successful empty scan is displayed as **No updates available**. Failed scans preserve the last successful results. A successful scan is considered stale after 36 hours.
 
-Run `HomelabRmmAgent.exe patch-scan` from the Windows account that enrolled the pilot to run and upload a scan manually. For comparison, run the bundled `agent/windows_patch_scan.ps1` on the same device. To trigger discovery manually on an installed device, run `Start-ScheduledTask -TaskName 'Homelab RMM Patch Discovery'` from elevated PowerShell. Check the task result with `Get-ScheduledTaskInfo` if a scan fails.
+Run `HomelabRmmAgent.exe patch-scan` from the Windows account that enrolled the pilot to run and upload a scan manually. For comparison, run the bundled `agent/windows/patching/windows_patch_scan.ps1` on the same device. To trigger discovery manually on an installed device, run `Start-ScheduledTask -TaskName 'Homelab RMM Patch Discovery'` from elevated PowerShell. Check the task result with `Get-ScheduledTaskInfo` if a scan fails.
 
 
 ## Update the Windows agent from the dashboard
@@ -165,7 +165,7 @@ The private release key is DPAPI-protected on the build PC at `%LOCALAPPDATA%\Ho
 To reproduce these builds with PyInstaller, pywin32, and cryptography installed in the build environment:
 
 ```powershell
-py .\agent\build_windows_release.py --key "$env:LOCALAPPDATA\HomelabRMMBuild\release-signing.dpapi" --release-version 0.2.14
+py .\agent\windows\updater\build_windows_release.py --key "$env:LOCALAPPDATA\HomelabRMMBuild\release-signing.dpapi" --release-version 0.2.14
 ```
 
 
@@ -198,3 +198,15 @@ Deploy migration `devices.0009_device_patch_dispatcher` with the dashboard. On a
 Dashboard and agent v0.2.20 add **Patch now**. Deploy migration `devices.0010_patch_install_job` and upgrade a Windows test VM. The signed agent update refreshes the dispatcher and registers **Homelab RMM Patch Installation** through the existing privileged setup hook. A device that still has a legacy updater may need the v0.2.20 installer once.
 
 Open a recent successful scan, tick up to 20 available patches, select **Patch now**, and confirm the device and selection. The Windows task rechecks each update ID and revision, then downloads and installs the selected updates using the configured Windows Update source. It records each result, requests a follow-up scan, and reports when Windows needs a restart. Restart the device manually when ready. The Patches tab shows the latest installation job and its results.
+
+## Windows agent folders
+
+The Windows source lives under `agent/windows/`, grouped by core agent, services,
+patching, and updater. On Windows, setup installs into `%ProgramFiles%\Homelab RMM`
+and groups the components into `agent`, `patching`, `updater`, and `watchdog`.
+The existing `identity` folder stays in place to preserve enrollment and patch state.
+
+On an existing device with a flat install, run the current Windows installer as
+administrator to switch the service and task paths. Setup archives old flat files
+under `legacy` after switching the paths. A dashboard upgrade on a flat install
+keeps the existing layout so older updater binaries can still find the agent.

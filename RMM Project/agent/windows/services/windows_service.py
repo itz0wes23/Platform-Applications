@@ -8,12 +8,15 @@ import stat
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pythoncom
 import pywintypes
 import servicemanager
+import win32event
+import win32security
 import win32service
 import win32serviceutil
 from win32com.client import Dispatch
@@ -24,10 +27,16 @@ PATCH_INSTALL_TASK_NAME = "Homelab RMM Patch Installation"
 PATCH_TASK_ACCESS = "D:P(A;;GA;;;SY)(A;;GA;;;BA)"
 SCAN_DISPATCH_TASK_NAME = "Homelab RMM Scan Requests"
 SCAN_SERVICE_NAME = "HomelabRmmScanDispatcher"
+WATCHDOG_SERVICE_NAME = "HomelabRmmWatchdog"
+SETUP_MUTEX = r"Global\HomelabRmmServiceSetup"
 UPDATER_TASK_NAME = "Homelab RMM Agent Updater"
 SERVICE_ACCOUNT = r"NT AUTHORITY\LocalService"
 INSTALL_DIR = Path(os.environ["ProgramFiles"]) / "Homelab RMM"
 IDENTITY_DIR = INSTALL_DIR / "identity"
+AGENT_EXE = "HomelabRmmAgent.exe"
+UPDATER_EXE = "HomelabRmmUpdater.exe"
+DISPATCHER_EXE = "HomelabRmmDiscoveryService.exe"
+WATCHDOG_EXE = "HomelabRmmWatchdog.exe"
 INTERVAL_SECONDS = 60
 INVENTORY_INTERVAL_SECONDS = 24 * 60 * 60
 INVENTORY_RETRY_SECONDS = 5 * 60
@@ -81,11 +90,18 @@ def copy_agent(source, destination, payload_offset):
             remaining -= len(chunk)
 
 
-def refresh_bundled_script(name):
+def component_directory(name, *, organized):
+    verify_install_path(INSTALL_DIR)
+    directory = INSTALL_DIR / name if organized else INSTALL_DIR
+    verify_install_path(directory)
+    directory.mkdir(exist_ok=True)
+    return directory
+
+
+def refresh_bundled_script(name, *, organized):
     if not ctypes.windll.shell32.IsUserAnAdmin():
         raise ValueError("Administrator approval is required to refresh the patch collector.")
-    verify_install_path(INSTALL_DIR)
-    script = INSTALL_DIR / name
+    script = component_directory("patching", organized=organized) / name
     draft = script.with_suffix(".tmp")
     for path in (script, draft):
         verify_install_path(path)
@@ -94,8 +110,12 @@ def refresh_bundled_script(name):
     return script
 
 
-def register_patch_task(source, payload_offset=None):
-    script = refresh_bundled_script("windows_patch_scan.ps1")
+def register_patch_task(source, payload_offset=None, *, describe_agent=True, organized=None):
+    if organized is None:
+        # A legacy updater still replaces the executable at the root. Keep its
+        # layout until elevated setup can switch all registered paths together.
+        organized = source.parent != INSTALL_DIR
+    script = refresh_bundled_script("windows_patch_scan.ps1", organized=organized)
     scheduler = Dispatch("Schedule.Service")
     scheduler.Connect()
     definition = scheduler.NewTask(0)
@@ -120,13 +140,20 @@ def register_patch_task(source, payload_offset=None):
         PATCH_TASK_NAME, definition, 6, "SYSTEM", None, 5
     )
     task.SetSecurityDescriptor(PATCH_TASK_ACCESS, 0)
-    register_patch_install_task(scheduler)
-    install_scan_service(scheduler, source, payload_offset)
+    register_patch_install_task(scheduler, organized=organized)
+    install_scan_service(scheduler, source, payload_offset, organized=organized)
+    install_managed_service(
+        source, payload_offset, WATCHDOG_SERVICE_NAME, "Homelab RMM Watchdog",
+        component_directory("watchdog", organized=organized) / WATCHDOG_EXE, "watchdog-service",
+        "Restarts stopped Homelab RMM services and respects agent upgrades.",
+    )
+    if describe_agent:
+        describe_agent_service()
     return task
 
 
-def register_patch_install_task(scheduler):
-    script = refresh_bundled_script("windows_patch_install.ps1")
+def register_patch_install_task(scheduler, *, organized):
+    script = refresh_bundled_script("windows_patch_install.ps1", organized=organized)
     definition = scheduler.NewTask(0)
     definition.RegistrationInfo.Description = "Install selected Windows Update revisions from the protected RMM request file."
     definition.Principal.UserId = "SYSTEM"
@@ -144,38 +171,53 @@ def register_patch_install_task(scheduler):
     task.SetSecurityDescriptor(PATCH_TASK_ACCESS, 0)
 
 
-def install_update_worker(source, payload_offset):
-    key = Path(__file__).with_name("update-public-key.bin")
-    if not key.is_file():
-        return
-    executable = INSTALL_DIR / "HomelabRmmUpdater.exe"
-    verify_install_path(executable)
-
+@contextmanager
+def pause_update_task():
     scheduler = Dispatch("Schedule.Service")
     scheduler.Connect()
     folder = scheduler.GetFolder("\\")
+    updater = None
     for task in folder.GetTasks(0):
+        if task.Name in (PATCH_TASK_NAME, PATCH_INSTALL_TASK_NAME) and task.GetInstances(0).Count:
+            raise OSError("A Windows patch task is active. Try setup again when it finishes.")
         if task.Name == UPDATER_TASK_NAME:
-            was_enabled = task.Enabled
-            task.Enabled = False
-            if task.State in (2, 4):
-                task.Enabled = was_enabled
-                raise OSError("An agent update is already in progress. Try setup again when it finishes.")
-            break
+            updater = task
+    if updater is None:
+        yield scheduler
+        return
+    enabled = updater.Enabled
+    updater.Enabled = False
+    try:
+        if updater.GetInstances(0).Count:
+            raise OSError("An agent update is already in progress. Try setup again when it finishes.")
+        yield scheduler
+    except Exception:
+        updater.Enabled = enabled
+        raise
+
+
+def install_update_worker(scheduler, source, payload_offset):
+    executable = component_directory("updater", organized=True) / UPDATER_EXE
+    staged = executable.with_suffix(".install-next")
+    for path in (executable, staged):
+        verify_install_path(path)
     if not executable.exists() or not executable.samefile(source):
-        copy_agent(source, executable, payload_offset)
+        try:
+            copy_agent(source, staged, payload_offset)
+            os.replace(staged, executable)
+        finally:
+            staged.unlink(missing_ok=True)
 
     register_repeating_task(
         scheduler, UPDATER_TASK_NAME, executable, "update-worker",
-        "Poll the RMM server for signed releases and upgrade the Windows agent.", "PT5M",
+        "Poll the RMM server for signed releases and upgrade the Windows agent.", "PT10M",
     )
 
 
-def install_scan_service(scheduler, source, payload_offset):
-    executable = INSTALL_DIR / "HomelabRmmDiscoveryService.exe"
+def install_managed_service(source, payload_offset, name, display_name, executable, action, description):
     verify_install_path(executable)
     try:
-        status = win32serviceutil.QueryServiceStatus(SCAN_SERVICE_NAME)[1]
+        status = win32serviceutil.QueryServiceStatus(name)[1]
     except pywintypes.error as error:
         if error.winerror != 1060:
             raise
@@ -188,8 +230,8 @@ def install_scan_service(scheduler, source, payload_offset):
         if not executable.is_file() or not filecmp.cmp(draft, executable, shallow=False):
             if status not in (None, win32service.SERVICE_STOPPED):
                 if status != win32service.SERVICE_STOP_PENDING:
-                    win32serviceutil.StopService(SCAN_SERVICE_NAME)
-                win32serviceutil.WaitForServiceStatus(SCAN_SERVICE_NAME, win32service.SERVICE_STOPPED, 60)
+                    win32serviceutil.StopService(name)
+                win32serviceutil.WaitForServiceStatus(name, win32service.SERVICE_STOPPED, 60)
                 status = win32service.SERVICE_STOPPED
             deadline = time.monotonic() + 15
             while True:
@@ -199,25 +241,34 @@ def install_scan_service(scheduler, source, payload_offset):
                 except PermissionError:
                     if time.monotonic() >= deadline:
                         if status == win32service.SERVICE_STOPPED:
-                            win32serviceutil.StartService(SCAN_SERVICE_NAME)
+                            win32serviceutil.StartService(name)
                         raise
                     time.sleep(0.5)
     finally:
         draft.unlink(missing_ok=True)
 
-    command = f'"{executable}" scan-service'
+    command = f'"{executable}" {action}'
     if status is None:
-        run_system_tool("sc.exe", "create", SCAN_SERVICE_NAME, "binPath=", command,
+        run_system_tool("sc.exe", "create", name, "binPath=", command,
                         "start=", "auto", "obj=", "LocalSystem",
-                        "DisplayName=", "Homelab RMM Scan Dispatcher")
+                        "DisplayName=", display_name)
     else:
-        run_system_tool("sc.exe", "config", SCAN_SERVICE_NAME, "binPath=", command,
+        run_system_tool("sc.exe", "config", name, "binPath=", command,
                         "start=", "auto", "obj=", "LocalSystem")
-    run_system_tool("sc.exe", "failure", SCAN_SERVICE_NAME, "reset=", "86400",
+    run_system_tool("sc.exe", "failure", name, "reset=", "86400",
                     "actions=", "restart/5000/restart/15000/restart/60000")
     if status != win32service.SERVICE_RUNNING and status != win32service.SERVICE_START_PENDING:
-        win32serviceutil.StartService(SCAN_SERVICE_NAME)
-    win32serviceutil.WaitForServiceStatus(SCAN_SERVICE_NAME, win32service.SERVICE_RUNNING, 30)
+        win32serviceutil.StartService(name)
+    win32serviceutil.WaitForServiceStatus(name, win32service.SERVICE_RUNNING, 30)
+    run_system_tool("sc.exe", "description", name, description)
+
+
+def install_scan_service(scheduler, source, payload_offset, *, organized):
+    install_managed_service(
+        source, payload_offset, SCAN_SERVICE_NAME, "Homelab RMM Scan Dispatcher",
+        component_directory("patching", organized=organized) / DISPATCHER_EXE, "scan-service",
+        "Receives RMM scan and patch requests and starts the Windows tasks.",
+    )
     for task in scheduler.GetFolder("\\").GetTasks(0):
         if task.Name == SCAN_DISPATCH_TASK_NAME:
             task.Enabled = False
@@ -251,6 +302,26 @@ def install_service(source_state, payload_offset=None):
     if not ctypes.windll.shell32.IsUserAnAdmin():
         raise ValueError("Open PowerShell as Administrator before installing the service.")
 
+    with service_setup_lock(30000) as acquired:
+        if not acquired:
+            raise OSError("Another RMM service setup is in progress.")
+        with pause_update_task() as scheduler:
+            apply_service_setup(scheduler, source_state, payload_offset)
+
+
+def installed_agent_command():
+    manager = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
+    try:
+        service = win32service.OpenService(manager, SERVICE_NAME, win32service.SERVICE_QUERY_CONFIG)
+        try:
+            return win32service.QueryServiceConfig(service)[3]
+        finally:
+            service.Close()
+    finally:
+        manager.Close()
+
+
+def apply_service_setup(scheduler, source_state, payload_offset):
     verify_install_path(INSTALL_DIR)
     INSTALL_DIR.mkdir(exist_ok=True)
     verify_install_path(IDENTITY_DIR)
@@ -259,7 +330,7 @@ def install_service(source_state, payload_offset=None):
         "icacls.exe", IDENTITY_DIR, "/inheritance:r", "/grant:r",
         "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-19:(OI)(CI)RX",
     )
-    executable = INSTALL_DIR / "HomelabRmmAgent.exe"
+    executable = component_directory("agent", organized=True) / AGENT_EXE
     identity = IDENTITY_DIR / "agent.json"
     for path in (executable, identity):
         verify_install_path(path)
@@ -267,8 +338,10 @@ def install_service(source_state, payload_offset=None):
     config = json.loads(config_path.read_text(encoding="utf-8"))
     if not config.get("server") or not config.get("credential"):
         raise ValueError("The agent enrollment file is incomplete.")
+    previous_command = None
     try:
         status = win32serviceutil.QueryServiceStatus(SERVICE_NAME)[1]
+        previous_command = installed_agent_command()
     except pywintypes.error as error:
         if error.winerror != 1060:
             raise
@@ -281,10 +354,9 @@ def install_service(source_state, payload_offset=None):
         verify_install_path(path)
 
     # Finish task registration before stopping a working Windows service.
-    install_update_worker(source, payload_offset)
     if not identity.exists():
         identity.write_text(json.dumps(config), encoding="utf-8")
-    patch_task = register_patch_task(source, payload_offset)
+    patch_task = register_patch_task(source, payload_offset, describe_agent=status is not None, organized=True)
 
     had_executable = executable.is_file()
     replaced = False
@@ -320,22 +392,52 @@ def install_service(source_state, payload_offset=None):
                             "start=", "auto", "obj=", SERVICE_ACCOUNT)
         run_system_tool("sc.exe", "failure", SERVICE_NAME, "reset=", "86400",
                         "actions=", "restart/5000/restart/15000/restart/60000")
+        describe_agent_service()
         if win32serviceutil.QueryServiceStatus(SERVICE_NAME)[1] != win32service.SERVICE_RUNNING:
             win32serviceutil.StartService(SERVICE_NAME)
         win32serviceutil.WaitForServiceStatus(SERVICE_NAME, win32service.SERVICE_RUNNING, 30)
+        install_update_worker(scheduler, source, payload_offset)
     except Exception:
-        if status is not None and had_executable:
-            if replaced and win32serviceutil.QueryServiceStatus(SERVICE_NAME)[1] == win32service.SERVICE_STOPPED:
+        if previous_command is not None:
+            current_status = win32serviceutil.QueryServiceStatus(SERVICE_NAME)[1]
+            if current_status != win32service.SERVICE_STOPPED:
+                if current_status != win32service.SERVICE_STOP_PENDING:
+                    win32serviceutil.StopService(SERVICE_NAME)
+                win32serviceutil.WaitForServiceStatus(SERVICE_NAME, win32service.SERVICE_STOPPED, 60)
+            if replaced and had_executable:
                 os.replace(previous, executable)
-            if win32serviceutil.QueryServiceStatus(SERVICE_NAME)[1] == win32service.SERVICE_STOPPED:
-                win32serviceutil.StartService(SERVICE_NAME)
+            run_system_tool("sc.exe", "config", SERVICE_NAME, "binPath=", previous_command)
+            win32serviceutil.StartService(SERVICE_NAME)
         raise
     else:
         previous.unlink(missing_ok=True)
     finally:
         staged.unlink(missing_ok=True)
+    archive_flat_install_files()
     patch_task.Run("")
     print("Homelab RMM Agent service installed and running. Patch discovery task started.")
+
+
+def archive_flat_install_files():
+    names = (
+        AGENT_EXE, UPDATER_EXE, DISPATCHER_EXE, WATCHDOG_EXE,
+        "HomelabRmmScanDispatcher.exe", "HomelabRmmAgent.previous",
+        "windows_patch_scan.ps1", "windows_patch_install.ps1",
+    )
+    for name in names:
+        source = INSTALL_DIR / name
+        if not source.is_file():
+            continue
+        try:
+            verify_install_path(source)
+            archive = component_directory("legacy", organized=True)
+            destination = archive / name
+            if destination.exists():
+                print(f"Left legacy file in place because an archived copy exists: {source}")
+                continue
+            source.rename(destination)
+        except (OSError, ValueError) as error:
+            print(f"Could not archive legacy file {source}: {error}")
 
 
 def install_failure_rows(updates, error):
@@ -454,6 +556,92 @@ def run_requested_scan(config, poll_job, update_job, update_install):
             raise
     finally:
         pythoncom.CoUninitialize()
+
+
+def describe_agent_service():
+    run_system_tool("sc.exe", "description", SERVICE_NAME,
+                    "Reports device health, inventory, and Windows Update scan results to RMM.")
+
+
+@contextmanager
+def service_setup_lock(timeout_ms):
+    security = pywintypes.SECURITY_ATTRIBUTES()
+    security.SECURITY_DESCRIPTOR = win32security.ConvertStringSecurityDescriptorToSecurityDescriptor(
+        "D:P(A;;GA;;;SY)(A;;GA;;;BA)", win32security.SDDL_REVISION_1,
+    )
+    mutex = win32event.CreateMutex(security, False, SETUP_MUTEX)
+    try:
+        result = win32event.WaitForSingleObject(mutex, timeout_ms)
+        acquired = result in (win32event.WAIT_OBJECT_0, win32event.WAIT_ABANDONED)
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                win32event.ReleaseMutex(mutex)
+    finally:
+        mutex.Close()
+
+
+def watchdog_tick(folder, retries):
+    now = time.monotonic()
+    for name in (SERVICE_NAME, SCAN_SERVICE_NAME):
+        delay, retry_at = retries.get(name, (15, 0))
+        try:
+            status = win32serviceutil.QueryServiceStatus(name)[1]
+            if status == win32service.SERVICE_RUNNING:
+                retries.pop(name, None)
+                continue
+            if status != win32service.SERVICE_STOPPED or now < retry_at:
+                continue
+            # Existing updater binaries run under this task and stop services deliberately.
+            try:
+                updater = folder.GetTask(UPDATER_TASK_NAME)
+            except pywintypes.com_error as error:
+                if error.hresult != -2147024894:  # HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
+                    raise
+            else:
+                if updater.State in (2, 4):
+                    return
+            retries[name] = (min(delay * 2, 300), now + delay)
+            win32serviceutil.StartService(name)
+            servicemanager.LogInfoMsg(f"{WATCHDOG_SERVICE_NAME} requested a restart of {name}.")
+        except (pywintypes.error, pywintypes.com_error, OSError) as error:
+            if now >= retry_at:
+                retries[name] = (min(delay * 2, 300), now + delay)
+                servicemanager.LogErrorMsg(f"{WATCHDOG_SERVICE_NAME} could not recover {name}: {error}")
+
+
+def dispatch_watchdog_service():
+    from threading import Event
+
+    class WatchdogService(win32serviceutil.ServiceFramework):
+        _svc_name_ = WATCHDOG_SERVICE_NAME
+        _svc_display_name_ = "Homelab RMM Watchdog"
+
+        def __init__(self, args):
+            super().__init__(args)
+            self.stop_requested = Event()
+
+        def SvcStop(self):
+            self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
+            self.stop_requested.set()
+
+        def SvcDoRun(self):
+            retries = {}
+            pythoncom.CoInitialize()
+            try:
+                scheduler = Dispatch("Schedule.Service")
+                scheduler.Connect()
+                folder = scheduler.GetFolder("\\")
+                while not self.stop_requested.is_set():
+                    with service_setup_lock(0) as acquired:
+                        if acquired:
+                            watchdog_tick(folder, retries)
+                    self.stop_requested.wait(10)
+            finally:
+                pythoncom.CoUninitialize()
+
+    host_service(WatchdogService)
 
 
 def dispatch_scan_service(poll_job, update_job, update_install):

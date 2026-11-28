@@ -14,7 +14,17 @@ from PyInstaller.__main__ import run
 from prepare_release import write_release
 from release_signature import version_parts
 
-AGENT_DIR = Path(__file__).resolve().parent
+UPDATER_DIR = Path(__file__).resolve().parent
+WINDOWS_DIR = UPDATER_DIR.parent
+AGENT_SOURCE = WINDOWS_DIR / "core" / "windows_agent.py"
+BUNDLED_FILES = (
+    WINDOWS_DIR / "services" / "windows_service.py",
+    UPDATER_DIR / "windows_updater.py",
+    UPDATER_DIR / "release_signature.py",
+    WINDOWS_DIR / "core" / "windows_inventory.ps1",
+    WINDOWS_DIR / "patching" / "windows_patch_scan.ps1",
+    WINDOWS_DIR / "patching" / "windows_patch_install.ps1",
+)
 
 
 def get_key(path):
@@ -31,11 +41,11 @@ def get_key(path):
 
 def build_agent(source_version, version, directory, public_key):
     directory.mkdir()
-    source = (AGENT_DIR / "windows_agent.py").read_text(encoding="utf-8")
+    source = AGENT_SOURCE.read_text(encoding="utf-8")
     source = source.replace(f'VERSION = "{source_version}"', f'VERSION = "{version}"', 1)
     (directory / "windows_agent.py").write_text(source, encoding="utf-8")
-    for name in ("windows_service.py", "windows_updater.py", "release_signature.py", "windows_inventory.ps1", "windows_patch_scan.ps1", "windows_patch_install.ps1"):
-        shutil.copyfile(AGENT_DIR / name, directory / name)
+    for source_file in BUNDLED_FILES:
+        shutil.copyfile(source_file, directory / source_file.name)
     (directory / "update-public-key.bin").write_bytes(public_key)
     args = [
         "--log-level", "WARN", "--onefile", "--console", "--name", "HomelabRmmAgent",
@@ -62,21 +72,21 @@ def main():
     parser.add_argument("--release-version", help="Also build and sign this version for the dashboard")
     args = parser.parse_args()
     key_path = args.key.resolve()
-    if key_path.is_relative_to(AGENT_DIR.parent):
+    if key_path.is_relative_to(WINDOWS_DIR.parents[1]):
         parser.error("Keep the private signing key outside the repository.")
-    source = (AGENT_DIR / "windows_agent.py").read_text(encoding="utf-8")
+    source = AGENT_SOURCE.read_text(encoding="utf-8")
     source_version = re.search(r'^VERSION = "([^"]+)"', source, re.MULTILINE)[1]
     if args.release_version and version_parts(args.release_version) < version_parts(source_version):
         parser.error("The published release must be at least as new as the bootstrap build.")
     key = get_key(key_path)
     public = key.public_key().public_bytes_raw()
-    pin = AGENT_DIR / "update-public-key.bin"
+    pin = UPDATER_DIR / "update-public-key.bin"
     if pin.exists() and pin.read_bytes() != public:
         parser.error("The signing key does not match the existing agent trust key.")
     with tempfile.TemporaryDirectory(prefix="homelab-rmm-release-") as folder:
         directory = Path(folder)
         bootstrap = build_agent(source_version, source_version, directory / "bootstrap", public)
-        output = AGENT_DIR / "dist"
+        output = WINDOWS_DIR / "dist"
         output.mkdir(exist_ok=True)
         shutil.copyfile(bootstrap, output / bootstrap.name)
         pin.write_bytes(public)
@@ -85,7 +95,7 @@ def main():
             release = bootstrap if args.release_version == source_version else build_agent(
                 source_version, args.release_version, directory / "release", public
             )
-            write_release(release, args.release_version, key, AGENT_DIR / "release")
+            write_release(release, args.release_version, key, WINDOWS_DIR / "release")
 
 
 if __name__ == "__main__":

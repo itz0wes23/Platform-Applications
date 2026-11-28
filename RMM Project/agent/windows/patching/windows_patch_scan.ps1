@@ -102,7 +102,11 @@ try {
 }
 $report.scanned_at = [DateTime]::UtcNow.ToString('o')
 $report.scan_id = [Guid]::NewGuid().ToString()
-$directory = Join-Path $PSScriptRoot 'identity'
+$installRoot = $PSScriptRoot
+if ((Split-Path -Leaf $PSScriptRoot) -eq 'patching') {
+    $installRoot = Split-Path -Parent $PSScriptRoot
+}
+$directory = Join-Path $installRoot 'identity'
 $destination = Join-Path $directory 'patch-scan.json'
 $temporary = Join-Path $directory ("patch-scan-$PID.tmp")
 try {

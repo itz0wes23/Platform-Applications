@@ -11,7 +11,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from agent.release_signature import version_parts
+from agent.windows.updater.release_signature import version_parts
 
 from .models import Device, PatchScanJob
 

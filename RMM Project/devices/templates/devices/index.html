@@ -32,7 +32,7 @@
       <div class="table-scroll">
         <table>
           <thead>
-            <tr><th scope="col">Device</th><th scope="col">Operating system</th><th scope="col">Status</th><th scope="col">Updates</th><th scope="col">Last seen</th></tr>
+            <tr><th scope="col">Device</th><th scope="col">Operating system</th><th scope="col">Status</th><th scope="col">Updates</th><th scope="col">Uptime</th><th scope="col">Last seen</th></tr>
           </thead>
           <tbody>
             {% for device in devices %}
@@ -44,11 +44,12 @@
                   {% if device.last_transport %}<small class="secondary device-transport">Last seen via {{ device.last_transport }}</small>{% endif %}
                 </td>
                 <td>{% include "devices/patch_status.html" %}</td>
+                <td>{{ device.uptime_display }}{% if device.uptime_seconds != None and not device.last_seen > online_cutoff %}<br><small class="secondary">Last reported</small>{% endif %}</td>
                 <td class="device-date">{% if device.last_seen %}{{ device.last_seen|date:"j M Y, H:i T" }}{% else %}Never{% endif %}</td>
               </tr>
             {% empty %}
               <tr>
-                <td colspan="5" class="empty">
+                <td colspan="6" class="empty">
                   {% if query or selected_platform %}
                     <strong>No matching devices</strong>
                   {% else %}

@@ -12,6 +12,7 @@ class Device(models.Model):
     platform = models.CharField(max_length=12, choices=Platform.choices)
     os_version = models.CharField(max_length=100, blank=True)
     agent_version = models.CharField(max_length=32, blank=True)
+    updater_version = models.CharField(max_length=14, blank=True)
     last_transport = models.CharField(max_length=5, blank=True)
     inventory = models.JSONField(default=dict, blank=True)
     installed_updates = models.JSONField(default=list, blank=True)
@@ -23,6 +24,15 @@ class Device(models.Model):
     patch_scan_error = models.CharField(max_length=500, blank=True)
     inventory_at = models.DateTimeField(null=True, blank=True)
     last_seen = models.DateTimeField(null=True, blank=True)
+    uptime_seconds = models.PositiveBigIntegerField(null=True, blank=True)
+
+    @property
+    def uptime_display(self):
+        if self.uptime_seconds is None:
+            return "Unavailable"
+        days, minutes = divmod(self.uptime_seconds // 60, 24 * 60)
+        hours, minutes = divmod(minutes, 60)
+        return f"{days} Days, {hours} Hours, {minutes} Minutes"
 
     class Meta:
         ordering = ["hostname", "pk"]

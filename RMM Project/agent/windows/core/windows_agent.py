@@ -1,5 +1,6 @@
 """Install the Windows agent, enroll a device, or send a check-in."""
 import argparse
+import ctypes
 import getpass
 import json
 import os
@@ -12,7 +13,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-VERSION = "0.2.22"
+VERSION = "0.2.26"
 ENROLLMENT_TRAILER = b"HOMELAB_RMM_ENROLL_V1"
 ENROLLMENT_TOKEN_LENGTH = 43
 DEFAULT_HTTPS_ORIGIN = "https://rmm.home.arpa"
@@ -48,6 +49,15 @@ def send(origin, endpoint, secret, *, report=None):
 
 
 def send_with_fallback(origin, endpoint, secret, *, report=None):
+    if report is None and endpoint in ("enroll", "check-in"):
+        get_tick_count = ctypes.windll.kernel32.GetTickCount64
+        get_tick_count.restype = ctypes.c_uint64
+        report = {
+            "hostname": socket.gethostname(),
+            "os_version": platform.version(),
+            "agent_version": VERSION,
+            "uptime_seconds": get_tick_count() // 1000,
+        }
     try:
         return send(origin, endpoint, secret, report=report), "HTTPS"
     except (URLError, TimeoutError) as error:
@@ -179,7 +189,7 @@ def setup(state):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=f"Homelab RMM Agent {VERSION}")
-    parser.add_argument("action", nargs="?", choices=("setup", "enroll", "check-in", "inventory", "patch-scan", "install-service", "service", "update-worker", "refresh-patch-collector", "scan-dispatch", "scan-service"))
+    parser.add_argument("action", nargs="?", choices=("setup", "enroll", "check-in", "inventory", "patch-scan", "install-service", "service", "update-worker", "refresh-patch-collector", "scan-dispatch", "scan-service", "watchdog-service"))
     parser.add_argument("--server", help="HTTPS origin, defaults to https://rmm.home.arpa on enrollment")
     parser.add_argument("--token-stdin", action="store_true", help="read enrollment token from standard input")
     args = parser.parse_args()
@@ -194,9 +204,14 @@ def main():
         parser.exit(1, "Run this agent on Windows.\n")
 
     state = None
-    if action not in ("service", "update-worker", "refresh-patch-collector", "scan-dispatch", "scan-service"):
+    if action not in ("service", "update-worker", "refresh-patch-collector", "scan-dispatch", "scan-service", "watchdog-service"):
         state = Path(os.environ["LOCALAPPDATA"]) / "HomelabRMM" / "agent.json"
     try:
+        if action == "watchdog-service":
+            from windows_service import dispatch_watchdog_service
+
+            dispatch_watchdog_service()
+            return 0
         if action == "scan-service":
             from windows_service import dispatch_scan_service
 
@@ -215,7 +230,7 @@ def main():
         if action == "update-worker":
             from windows_updater import run_update_worker
 
-            run_update_worker(HTTP_FALLBACK_ORIGIN)
+            run_update_worker(HTTP_FALLBACK_ORIGIN, VERSION)
             return 0
         if action == "setup":
             return setup(state)

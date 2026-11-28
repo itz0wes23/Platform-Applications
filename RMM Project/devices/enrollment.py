@@ -15,7 +15,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST, require_safe
 
-from agent.windows_agent import ENROLLMENT_TRAILER, ENROLLMENT_TOKEN_LENGTH
+from agent.windows.core.windows_agent import ENROLLMENT_TRAILER, ENROLLMENT_TOKEN_LENGTH
 
 from .models import AgentCredential, Device, EnrollmentToken
 
@@ -53,7 +53,7 @@ def issue_token():
 def download_enrolled_agent(request):
     if not agent_transport(request):
         return JsonResponse({"error": "Enrollment download unavailable on this address"}, status=403)
-    artifact = settings.BASE_DIR / "agent" / "dist" / "HomelabRmmAgent.exe"
+    artifact = settings.BASE_DIR / "agent" / "windows" / "dist" / "HomelabRmmAgent.exe"
     try:
         executable = artifact.read_bytes()
     except FileNotFoundError:
@@ -71,8 +71,8 @@ def download_enrolled_agent(request):
 @require_safe
 @never_cache
 def download_windows_agent(request, executable=False):
-    agent_dir = settings.BASE_DIR / "agent"
-    artifact = agent_dir / "dist" / "HomelabRmmAgent.exe" if executable else agent_dir / "windows_agent.py"
+    agent_dir = settings.BASE_DIR / "agent" / "windows"
+    artifact = agent_dir / "dist" / "HomelabRmmAgent.exe" if executable else agent_dir / "core" / "windows_agent.py"
     try:
         handle = artifact.open("rb")
     except FileNotFoundError:
@@ -104,6 +104,9 @@ def read_device(request):
         if not isinstance(value, str) or not value.strip() or len(value) > limit or "\x00" in value:
             return None
         fields[name] = value.strip()
+    uptime = data.get("uptime_seconds")
+    if type(uptime) is int and 0 <= uptime <= (2**64 - 1) // 1000:
+        fields["uptime_seconds"] = uptime
     return fields
 
 

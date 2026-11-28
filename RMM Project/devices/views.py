@@ -7,7 +7,7 @@ from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from .agent_updates import can_update, release_files, update_pending
+from .agent_updates import can_update, confirmation_overdue, release_files, supports_full_install, update_pending
 from .models import Device
 from .patch_install import ACTIVE, patch_install_blocker, result_key
 from .patch_jobs import SCAN_TIMEOUT, dispatcher_ready, supports_scan_jobs
@@ -99,8 +99,12 @@ def device_detail(request, pk):
         "scan_in_progress": scan_job and scan_job.status in ("queued", "running") and not scan_job_timed_out,
         "reboot_required": reboot_required,
         "agent_update": job,
+        "agent_update_overdue": confirmation_overdue(job),
+        "full_install_supported": supports_full_install(device),
         "agent_release": release[1] if release else None,
-        "can_update_agent": request.is_secure() and can_update(device, release) and not update_pending(job, release),
+        "can_update_agent": request.is_secure() and can_update(device, release) and not update_pending(job, release)
+        and (device.updater_version != device.agent_version or device.agent_version != release[1]["version"]
+             or bool(job and job.status != "succeeded")),
         "online_cutoff": timezone.now() - timedelta(minutes=3),
         "patch_scan_cutoff": timezone.now() - timedelta(hours=36),
         "dashboard_version": settings.RMM_DASHBOARD_VERSION,

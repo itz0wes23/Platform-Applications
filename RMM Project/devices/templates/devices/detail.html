@@ -19,6 +19,7 @@
 
   {% if tab == "overview" %}
   <dl class="summary detail-summary">
+    <div><dt>Uptime</dt><dd class="summary-text">{{ device.uptime_display }}{% if device.uptime_seconds != None and not device.last_seen > online_cutoff %}<br><small class="secondary">Last reported</small>{% endif %}</dd></div>
     <div><dt>Last check-in</dt><dd class="summary-text">{% if device.last_seen %}{{ device.last_seen|date:"j M Y, H:i:s T" }}{% else %}Never{% endif %}</dd>
       {% if device.last_transport %}<dd class="secondary">Via {{ device.last_transport }}</dd>{% endif %}</div>
     <div><dt>Last successful inventory scan</dt><dd class="summary-text">{% if device.inventory_at %}{{ device.inventory_at|date:"j M Y, H:i:s T" }}{% else %}Pending{% endif %}</dd></div>
@@ -27,9 +28,16 @@
 
   <section class="inventory-card inventory-table" aria-labelledby="agent-update-heading">
     <h2 id="agent-update-heading">Agent software</h2>
+    {% if device.get_platform_display == "Windows" %}
+      {% if full_install_supported %}
+        <p>Updater {{ device.updater_version }}</p>
+      {% else %}
+        <p>Run the current Windows installer once to enable full updates from the dashboard.</p>
+      {% endif %}
+    {% endif %}
     {% if agent_release %}<p>Published release {{ agent_release.version }}</p>{% endif %}
     {% if agent_update %}
-      <p>Update to {{ agent_update.version }} · {{ agent_update.status|capfirst }}</p>
+      <p>Update to {{ agent_update.version }} · {% if agent_update_overdue %}No confirmation received{% else %}{{ agent_update.status|capfirst }}{% endif %}</p>
       {% if agent_update.error %}<p class="patch-notice">{{ agent_update.error }}</p>{% endif %}
     {% endif %}
     {% if can_update_agent %}

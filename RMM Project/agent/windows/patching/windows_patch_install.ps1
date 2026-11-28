@@ -1,7 +1,11 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $encoding = [System.Text.UTF8Encoding]::new($false)
-$directory = Join-Path $PSScriptRoot 'identity'
+$installRoot = $PSScriptRoot
+if ((Split-Path -Leaf $PSScriptRoot) -eq 'patching') {
+    $installRoot = Split-Path -Parent $PSScriptRoot
+}
+$directory = Join-Path $installRoot 'identity'
 $requestPath = Join-Path $directory 'patch-install-request.json'
 $resultPath = Join-Path $directory 'patch-install-result.json'
 if (-not [IO.File]::Exists($requestPath)) { return }

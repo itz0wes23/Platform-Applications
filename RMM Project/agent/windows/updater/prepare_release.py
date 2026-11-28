@@ -16,7 +16,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
     parser.add_argument("--key", required=True, type=Path, help="DPAPI-protected Ed25519 private key stored outside the repository")
-    parser.add_argument("--output", type=Path, default=Path(__file__).with_name("release"))
+    parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "release")
     args = parser.parse_args()
     _, private_bytes = win32crypt.CryptUnprotectData(args.key.read_bytes(), None, None, None, 1)
     key = Ed25519PrivateKey.from_private_bytes(private_bytes)
