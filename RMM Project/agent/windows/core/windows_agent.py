@@ -13,7 +13,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-VERSION = "0.2.26"
+VERSION = "0.2.28"
 ENROLLMENT_TRAILER = b"HOMELAB_RMM_ENROLL_V1"
 ENROLLMENT_TOKEN_LENGTH = 43
 DEFAULT_HTTPS_ORIGIN = "https://rmm.home.arpa"
