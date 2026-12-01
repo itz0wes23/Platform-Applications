@@ -1,0 +1,42 @@
+<details class="organisation" data-organisation>
+  <summary class="organisation-trigger">
+    {% if shell_scope.site %}{% include "devices/org_icon.html" with icon="site" only %}
+    {% elif shell_scope.customer %}{% include "devices/org_icon.html" with icon="building" only %}
+    {% else %}{% include "devices/org_icon.html" only %}{% endif %}
+    <span>{% if shell_scope.customer %}{{ shell_scope.customer.name }}{% if shell_scope.site %} / {{ shell_scope.site.name }}{% endif %}{% else %}All Customers{% endif %}</span>
+  </summary>
+  <div class="organisation-popover">
+    <div class="organisation-search" hidden>
+      <label class="visually-hidden" for="organisation-search">Search customers and sites</label>
+      <input id="organisation-search" type="search" placeholder="Search customers and sites" autocomplete="off">
+    </div>
+    <form method="post" action="{% url 'change-scope' %}" class="organisation-results">
+      {% include "devices/scope_fields.html" %}
+      <button class="organisation-choice" type="submit" name="scope" value=""{% if not shell_scope.customer %} aria-current="true"{% endif %}>
+        {% include "devices/org_icon.html" only %}<span>All Customers</span>
+      </button>
+      <p class="organisation-heading">Customers</p>
+      {% for org in shell_customers %}
+        <div class="organisation-customer" data-customer="{{ org.name }}">
+          <div class="organisation-customer-row">
+            <button class="organisation-choice" type="submit" name="scope" value="{{ org.pk }}"{% if org == shell_scope.customer and not shell_scope.site %} aria-current="true"{% endif %}>
+              {% include "devices/org_icon.html" with icon="building" only %}<span>{{ org.name }}</span>
+            </button>
+            <button type="button" class="organisation-expand" aria-controls="organisation-sites-{{ org.pk }}" aria-expanded="{% if org == shell_scope.customer %}true{% else %}false{% endif %}" aria-label="Sites for {{ org.name }}" hidden>{% include "devices/org_icon.html" with icon="chevron" only %}</button>
+          </div>
+          <div class="organisation-sites" id="organisation-sites-{{ org.pk }}">
+            <button class="organisation-choice" type="submit" name="scope" value="{{ org.pk }}">{% include "devices/org_icon.html" with icon="building" only %}<span>All Sites</span></button>
+            {% for site in org.sites.all %}
+              <button class="organisation-choice" type="submit" name="scope" value="{{ org.pk }}/{{ site.pk }}" data-site="{{ site.name }}"{% if site == shell_scope.site %} aria-current="true"{% endif %}>
+                {% include "devices/org_icon.html" with icon="site" only %}<span>{{ site.name }}</span>
+              </button>
+            {% endfor %}
+          </div>
+        </div>
+      {% empty %}
+        <p class="organisation-empty">No customers yet.</p>
+      {% endfor %}
+      <p class="organisation-empty" data-no-results role="status" hidden>No matching customers or sites.</p>
+    </form>
+  </div>
+</details>

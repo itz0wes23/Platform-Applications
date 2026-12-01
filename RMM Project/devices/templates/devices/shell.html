@@ -1,23 +1,67 @@
 {% extends "devices/base.html" %}
+{% load static %}
 {% block content %}
 <a class="skip-link" href="#main-content">Skip to content</a>
-<div class="layout">
-  <aside class="sidebar">
+<div class="layout" data-shell>
+  <aside id="app-sidebar" class="sidebar">
     <a class="brand" href="{% url 'devices' %}"><span class="server-icon" aria-hidden="true"></span>Homelab RMM</a>
     <nav aria-label="Main navigation">
-      <a class="selected" href="{% url 'devices' %}"{% if request.resolver_match.url_name == 'devices' %} aria-current="page"{% endif %}>Devices</a>
-      <span aria-disabled="true">Patch policies</span>
-      <span aria-disabled="true">Run history</span>
-      <span aria-disabled="true">Settings</span>
+      {% for group in shell_groups %}
+        <details class="nav-group"{% if group.open %} open{% endif %}>
+          <summary><span class="nav-icon" aria-hidden="true">{{ group.icon }}</span>{{ group.label }}</summary>
+          <ul>
+            {% for item in group.items %}
+              <li>
+                {% if item.url %}
+                  <a href="{{ item.url }}"{% if item.active %} class="selected"{% endif %}{% if item.current %} aria-current="page"{% elif item.active %} aria-current="location"{% endif %}>{{ item.label }}</a>
+                {% else %}
+                  <span class="planned-link">{{ item.label }} <small>Planned</small></span>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        </details>
+      {% endfor %}
     </nav>
-    <form class="sidebar-footer" action="{% url 'logout' %}" method="post">
-      {% if dashboard_version %}<small>Dashboard v{{ dashboard_version }}</small>{% endif %}
-      {% csrf_token %}
-      <button class="sign-out" type="submit">Sign out</button>
-    </form>
+    <small class="sidebar-footer">Platform v{{ dashboard_version }}</small>
   </aside>
-  <main id="main-content" class="workspace">
-    {% block workspace %}{% endblock %}
-  </main>
+  <div class="app-workspace">
+    <header class="app-header">
+      <button type="button" class="outline sidebar-toggle" aria-controls="app-sidebar" aria-expanded="true" aria-label="Hide navigation" title="Hide navigation" hidden>{% include "devices/org_icon.html" with icon="panel" only %}</button>
+      {% include "devices/scope_selector.html" %}
+      <details class="account-menu">
+        <summary>{{ request.user.get_username }}</summary>
+        <form action="{% url 'logout' %}" method="post">
+          {% csrf_token %}
+          <button class="outline" type="submit">Sign out</button>
+        </form>
+      </details>
+    </header>
+    <main id="main-content" class="workspace">
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <ol>
+          <li>{% if shell_scope.customer %}{% include "devices/scope_action.html" with label="All Customers" %}{% else %}All Customers{% endif %}</li>
+          {% if shell_scope.customer %}
+            <li>{% include "devices/scope_action.html" with scope_customer=shell_scope.customer label=shell_scope.customer.name %}</li>
+          {% endif %}
+          {% if shell_scope.site %}
+            <li>{% include "devices/scope_action.html" with scope_customer=shell_scope.customer scope_site=shell_scope.site label=shell_scope.site.name %}</li>
+          {% endif %}
+          {% if shell_active %}
+            {% if shell_subpage %}
+              {% if not device %}<li><a href="{{ shell_active.url }}">{{ shell_active.label }}</a></li>{% endif %}
+              <li aria-current="page">{% if customer and customer == shell_scope.customer %}{{ tab|capfirst }}{% else %}{% firstof device.hostname customer.name shell_subpage %}{% endif %}</li>
+            {% else %}
+              <li aria-current="page">{{ shell_active.label }}</li>
+            {% endif %}
+          {% endif %}
+        </ol>
+      </nav>
+      {% for message in messages %}<p class="app-message" role="status">{{ message }}</p>{% endfor %}
+      {% block workspace %}{% endblock %}
+    </main>
+  </div>
 </div>
+<script src="{% static 'devices/shell.js' %}" defer></script>
+<script src="{% static 'devices/organisation.js' %}" defer></script>
 {% endblock %}

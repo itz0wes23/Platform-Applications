@@ -13,6 +13,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from urllib.parse import urlsplit
 
 import pywintypes
+import servicemanager
 import win32service
 import win32serviceutil
 from cryptography.exceptions import InvalidSignature
@@ -32,13 +33,17 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def run_update_worker(fallback_origin, updater_version):
+def run_update_worker(default_https_origin, fallback_origin, updater_version):
     identity = json.loads((IDENTITY_DIR / "agent.json").read_text(encoding="utf-8"))
     server = identity["server"]
     origin = urlsplit(server)
-    if origin.scheme != "https" or not origin.hostname or origin.username or origin.password or origin.path or origin.query or origin.fragment:
-        raise ValueError("Agent updates require a valid HTTPS origin.")
-    opener = build_opener(NoRedirect())
+    if (origin.scheme not in ("http", "https") or not origin.hostname or origin.username is not None
+            or origin.password is not None or origin.path or origin.query or origin.fragment):
+        raise ValueError("Agent updates require a valid HTTP or HTTPS origin.")
+    handlers = [NoRedirect()]
+    if origin.scheme == "http":
+        handlers.append(ProxyHandler({}))
+    opener = build_opener(*handlers)
     active_origin = server
     key = Path(__file__).with_name("update-public-key.bin").read_bytes()
 
@@ -58,7 +63,7 @@ def run_update_worker(fallback_origin, updater_version):
     try:
         pending = offer()
     except (URLError, TimeoutError) as error:
-        if isinstance(error, HTTPError) and error.code not in (502, 503, 504):
+        if server != default_https_origin or (isinstance(error, HTTPError) and error.code not in (502, 503, 504)):
             raise
         active_origin = fallback_origin
         opener = build_opener(NoRedirect(), ProxyHandler({}))
@@ -70,6 +75,11 @@ def run_update_worker(fallback_origin, updater_version):
         raise ValueError("Invalid agent update job.")
 
     def report(status, error=""):
+        detail = f": {error[:500]}" if error else ""
+        if status == "failed":
+            servicemanager.LogErrorMsg(f"Agent update {job} {status}{detail}")
+        else:
+            servicemanager.LogInfoMsg(f"Agent update {job} {status}{detail}")
         with connect(f"/api/agent/updates/{job}/result/", {"status": status, "error": error[:500]}) as response:
             response.read(8192)
 

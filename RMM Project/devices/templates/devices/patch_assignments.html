@@ -1,0 +1,81 @@
+{% extends "devices/shell.html" %}
+{% load static %}
+{% block title %}Patch assignments{% endblock %}
+{% block workspace %}
+<div class="page-content patch-management">
+  <header class="page-header"><h1>{% if device %}{{ device.hostname }} · Patch assignment{% elif profile %}{{ profile.name }} · Assignments{% else %}Patch assignments{% endif %}</h1></header>
+  {% if profile %}
+    <nav class="management-tabs" aria-label="Profile sections">
+      <a href="{% url 'patch-profile-edit' profile.pk %}#profile-general">General</a>
+      <a href="{% url 'patch-profile-edit' profile.pk %}#profile-scan">Detection</a>
+      <a href="{% url 'patch-profile-edit' profile.pk %}#profile-install">Installation</a>
+      <a href="{% url 'patch-profile-edit' profile.pk %}#profile-approvals">Approvals</a>
+      <a href="{% url 'patch-profile-edit' profile.pk %}#profile-reboots">Reboots</a>
+      <a href="{% url 'patch-profile-assignments' profile.pk %}" aria-current="page">Assignments</a>
+    </nav>
+  {% endif %}
+  <form method="post">
+    {% csrf_token %}
+    <section class="inventory-card patch-fields">
+      <h2>{% if device %}Device override{% else %}Configure an assignment{% endif %}</h2>
+      {{ form.non_field_errors }}
+      {% for field in form %}
+        {% if device and field.name == 'device_class' %}
+        {% else %}
+          <div class="patch-field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+        {% endif %}
+      {% endfor %}
+      {% if not device %}<p class="secondary">Use a class qualifier for system, customer or site rules. Device rules apply to the selected device.</p>{% endif %}
+      <p class="secondary">The closest rule wins. Restoring inheritance removes the selected rule. Explicitly disabling patching stops inheritance at that level.</p>
+    </section>
+    {% if review and not edit_class %}
+      <section class="inventory-card patch-review">
+        {% include "devices/patch_impact.html" %}
+      </section>
+      <input type="hidden" name="review" value="{{ review.token }}">
+    {% endif %}
+    <div class="management-actions patch-profile-actions">
+      <button class="primary" type="submit"{% if not edit_class and review.upgrade_required %} disabled{% endif %}>{% if review and not edit_class %}Apply assignment{% else %}Preview assignment{% endif %}</button>
+      {% if device %}<a href="{% url 'device-detail' device.pk %}?tab=schedules">Back to device schedules</a>
+      {% elif profile %}<a href="{% url 'patch-profile-edit' profile.pk %}">Back to profile</a>
+      {% else %}<a href="{% url 'patch-profiles' %}">Back to profiles</a>{% endif %}
+    </div>
+  </form>
+  {% if class_form %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="intent" value="class">
+      <section class="inventory-card patch-fields">
+        <h2>Device classification</h2>
+        {{ class_form.non_field_errors }}
+        <div class="patch-field">{{ class_form.patch_device_class.label_tag }}{{ class_form.patch_device_class }}{{ class_form.patch_device_class.errors }}</div>
+        <p class="secondary">The device class determines which class-qualified rules apply.</p>
+        {% if review and edit_class %}
+          {% include "devices/patch_impact.html" %}
+          <input type="hidden" name="review" value="{{ review.token }}">
+        {% endif %}
+        <button class="outline" type="submit"{% if edit_class and review.upgrade_required %} disabled{% endif %}>{% if review and edit_class %}Apply device class{% else %}Preview class change{% endif %}</button>
+      </section>
+    </form>
+  {% endif %}
+  <section class="panel inventory-table">
+    <header class="panel-heading"><h2>Existing rules</h2></header>
+    <div class="table-scroll management-table">
+      <table>
+        <thead><tr><th scope="col">Target</th><th scope="col">Device class</th><th scope="col">Decision</th><th scope="col">Action</th></tr></thead>
+        <tbody>
+          {% for rule, target_value in rules %}
+            <tr>
+              <th scope="row">{% if rule.device %}Device · {{ rule.device.hostname }}{% elif rule.site %}Site · {{ rule.site.customer }} / {{ rule.site }}{% elif rule.customer %}Customer · {{ rule.customer }}{% else %}System{% endif %}</th>
+              <td>{{ rule.get_device_class_display|default:"All classes" }}</td>
+              <td>{% if rule.profile %}<a href="{% url 'patch-profile-edit' rule.profile_id %}">{{ rule.profile }}</a>{% if rule.profile.archived_at %} · Archived{% elif not rule.profile.enabled %} · Disabled{% endif %}{% else %}Explicitly disabled{% endif %}</td>
+              <td>{% if target_value in target_labels %}<a href="?target={{ target_value|urlencode }}&amp;device_class={{ rule.device_class|urlencode }}">Change rule</a>{% else %}Inherited scope{% endif %}</td>
+            </tr>
+          {% empty %}<tr><td colspan="4" class="table-empty">No explicit rules in this view.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <script src="{% static 'devices/patch_profile_editor.js' %}" defer></script>
+</div>
+{% endblock %}

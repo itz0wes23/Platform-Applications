@@ -1,0 +1,11 @@
+{% if rows %}
+  <ul>
+    {% for kind, label, slot in rows %}
+      <li>{{ label }}{% if slot.time %} · {{ slot.time }}{% endif %} · {% if slot.recurrence_label %}{{ slot.recurrence_label }}{% if not slot.enabled %} · Disabled{% endif %}{% else %}{% for day, name in days %}{% if day in slot.days %}{{ name }} {% endif %}{% endfor %}{% endif %}</li>
+    {% endfor %}
+  </ul>
+{% else %}
+  <p>No scheduled actions.</p>
+{% endif %}
+{% if configuration.scope == "security" %}<p>Eligible updates · Security updates</p>{% endif %}
+{% if configuration.scope == "software" %}<p>Eligible updates · All offered software updates</p>{% endif %}

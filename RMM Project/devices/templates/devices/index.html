@@ -4,19 +4,23 @@
 <div class="page-content">
     <header class="page-header">
       <h1>Devices</h1>
-      <form method="post" action="{% url 'enroll-device' %}">
-        {% csrf_token %}
-        <button class="primary" type="submit">Enroll device</button>
-      </form>
+      <div class="page-actions">
+        {% if selected_customer %}<a href="{% url 'customer-detail' selected_customer.pk %}">Manage customer</a>{% endif %}
+        <form method="post" action="{% url 'enroll-device' %}">
+          {% csrf_token %}
+          <button class="primary" type="submit">Enroll device</button>
+        </form>
+      </div>
     </header>
-    <dl class="summary">
+    <dl class="summary device-summary">
       <div><dt>Enrolled devices</dt><dd>{{ total_devices }}</dd></div>
       <div><dt>Devices with available updates</dt><dd>{{ devices_with_updates }}</dd></div>
-      <div><dt>Next maintenance</dt><dd class="summary-text">No schedule</dd><dd class="secondary">{{ time_zone }}</dd></div>
     </dl>
     <section class="panel device-list" aria-labelledby="device-list-heading">
       <header class="panel-heading"><h2 id="device-list-heading">Enrolled devices</h2></header>
       <form class="filters" method="get" role="search" aria-label="Filter devices">
+        {% if legacy_customer %}<input type="hidden" name="customer" value="{{ legacy_customer }}">{% endif %}
+        {% if legacy_site %}<input type="hidden" name="site" value="{{ legacy_site }}">{% endif %}
         <label class="visually-hidden" for="device-query">Search devices</label>
         <input id="device-query" name="q" type="search" placeholder="Search devices" value="{{ query }}" maxlength="255">
         <label class="visually-hidden" for="platform">Operating system</label>
@@ -27,17 +31,26 @@
           {% endfor %}
         </select>
         <button class="outline" type="submit">Filter</button>
-        {% if query or selected_platform %}<a href="{% url 'devices' %}">Clear</a>{% endif %}
+        {% if query or selected_platform %}
+          <a href="{% url 'devices' %}{% if legacy_customer %}?customer={{ legacy_customer }}{% if legacy_site %}&amp;site={{ legacy_site }}{% endif %}{% endif %}">Clear search filters</a>
+        {% endif %}
       </form>
+      {% if devices %}
+        <form id="bulk-scan" class="filters" method="post" action="{% url 'queue-bulk-patch-scan' %}">
+          {% csrf_token %}
+          <button class="outline" type="submit">Scan selected devices</button>
+        </form>
+      {% endif %}
       <div class="table-scroll">
         <table>
           <thead>
-            <tr><th scope="col">Device</th><th scope="col">Operating system</th><th scope="col">Status</th><th scope="col">Updates</th><th scope="col">Uptime</th><th scope="col">Last seen</th></tr>
+            <tr><th scope="col">Select</th><th scope="col">Device</th><th scope="col">Operating system</th><th scope="col">Status</th><th scope="col">Updates</th><th scope="col">Uptime</th><th scope="col">Last seen</th></tr>
           </thead>
           <tbody>
             {% for device in devices %}
               <tr>
-                <th scope="row"><a class="device-name" href="{% url 'device-detail' device.pk %}">{{ device.hostname }}</a>{% if device.agent_version %}<br><small class="secondary">Agent {{ device.agent_version }}</small>{% endif %}</th>
+                <td><input type="checkbox" form="bulk-scan" name="device" value="{{ device.pk }}" aria-label="Select {{ device.hostname }}"></td>
+                <th scope="row"><a class="device-name" href="{% url 'device-detail' device.pk %}">{{ device.hostname }}</a>{% if device.agent_version %}<br><small class="secondary">Agent {{ device.agent_version }}</small>{% endif %}{% if device.customer %}<br><small class="secondary">{{ device.customer.name }}{% if device.site %} · {{ device.site.name }}{% endif %}</small>{% endif %}</th>
                 <td>{{ device.get_platform_display }} {{ device.os_version }}</td>
                 <td>
                   {% include "devices/status.html" %}
@@ -49,8 +62,8 @@
               </tr>
             {% empty %}
               <tr>
-                <td colspan="6" class="empty">
-                  {% if query or selected_platform %}
+                <td colspan="7" class="empty">
+                  {% if query or selected_platform or selected_customer %}
                     <strong>No matching devices</strong>
                   {% else %}
                     <strong>No devices enrolled</strong>

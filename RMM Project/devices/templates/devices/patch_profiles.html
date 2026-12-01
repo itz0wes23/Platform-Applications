@@ -1,0 +1,68 @@
+{% extends "devices/shell.html" %}
+{% block title %}Patch Profiles{% endblock %}
+{% block workspace %}
+<div class="page-content customer-management">
+  <header class="page-header">
+    <h1>Patch Profiles</h1>
+  </header>
+  <div class="management-toolbar">
+    <form method="get" role="search">
+      <label class="visually-hidden" for="profile-search">Search profiles</label>
+      <input id="profile-search" name="q" type="search" value="{{ query }}" placeholder="Search profiles">
+      <label for="profile-status">Status</label>
+      <select id="profile-status" name="status">
+        <option value="">All statuses</option>
+        <option value="enabled"{% if status == "enabled" %} selected{% endif %}>Enabled</option>
+        <option value="disabled"{% if status == "disabled" %} selected{% endif %}>Disabled</option>
+        <option value="archived"{% if status == "archived" %} selected{% endif %}>Archived</option>
+      </select>
+      <label for="profile-sort">Sort</label>
+      <select id="profile-sort" name="sort">
+        <option value="name">Name</option>
+        <option value="modified"{% if sort == "modified" %} selected{% endif %}>Last modified</option>
+      </select>
+      <button class="outline" type="submit">Filter</button>
+    </form>
+    <div class="management-actions">
+      <a class="outline" href="{% url 'patch-assignments' %}">Manage assignments</a>
+      {% if not shell_scope.customer %}<a class="primary" href="{% url 'patch-profile-new' %}">Create profile</a>{% endif %}
+    </div>
+  </div>
+  {% if shell_scope.customer %}
+    <p class="secondary">Shared profile settings can be edited in All Customers. Assignment changes use the selected organisation scope.</p>
+  {% endif %}
+  <div class="table-scroll management-table">
+    <table>
+      <thead><tr>
+        <th scope="col">Profile</th><th scope="col">Operating system / class</th><th scope="col">Schedule</th>
+        <th scope="col">Device assignments</th><th scope="col">Status</th><th scope="col">Last modified</th><th scope="col">Actions</th>
+      </tr></thead>
+      <tbody>
+        {% for row in page %}
+          <tr>
+            <th scope="row">
+              <a class="management-name" href="{% url 'patch-profile-edit' row.profile.pk %}">{{ row.profile.name }}</a>
+              {% if row.profile.description %}<div class="secondary">{{ row.profile.description|truncatechars:100 }}</div>{% endif %}
+            </th>
+            <td>Windows<br><span class="secondary">{{ row.profile.device_classes|join:", "|default:"All classes"|capfirst }}</span></td>
+            <td>{% include "devices/patch_schedule_summary.html" with configuration=row.profile.configuration rows=row.schedules %}</td>
+            <td>{{ row.direct }} direct<br>{{ row.inherited }} inherited
+              {% if shell_scope.customer %}<div class="secondary">{{ row.local_rules }} local rules · {{ row.ancestor_rules }} ancestor rules</div>{% endif %}
+            </td>
+            <td>{% if row.profile.archived_at %}Archived{% elif row.profile.enabled %}Enabled{% else %}Disabled{% endif %}</td>
+            <td class="device-date">{{ row.profile.updated_at|date:"j M Y, H:i T" }}</td>
+            <td><div class="management-actions">
+              <a href="{% url 'patch-schedules' %}?profile={{ row.profile.pk }}">Devices</a>
+              <a href="{% url 'patch-profile-assignments' row.profile.pk %}">Assignments</a>
+              {% if not shell_scope.customer %}<a href="{% url 'patch-profile-duplicate' row.profile.pk %}">Duplicate</a>{% endif %}
+            </div></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="7" class="table-empty">No patch profiles match this scope and filter.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "devices/patch_pagination.html" %}
+</div>
+{% endblock %}

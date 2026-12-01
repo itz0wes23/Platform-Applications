@@ -1,50 +1,25 @@
 {% extends "devices/shell.html" %}
-{% load static %}
 {% block title %}Enroll device{% endblock %}
 {% block workspace %}
 <div class="page-content enrollment-content">
   <a class="back-link" href="{% url 'devices' %}">All devices</a>
-  <header class="page-header detail-header">
-    <h1>Enroll a Windows device</h1>
-  </header>
+  <header class="page-header"><h1>Enroll a Windows device</h1></header>
   {% if download_unavailable %}
-    <section class="inventory-card"><h2>Installer unavailable</h2><p>The Windows agent file is missing from this deployment.</p></section>
+    <p role="alert">The Windows installer is missing from this deployment.</p>
   {% else %}
-    <section class="enrollment-download" aria-labelledby="download-heading">
-      <div class="enrollment-heading">
-        <h2 id="download-heading">Windows installer</h2>
-        {% if agent_version %}<span class="count-chip">v{{ agent_version }}</span>{% endif %}
-      </div>
-      <p>Double-click the downloaded file on the device and approve the Windows administrator prompt. The agent will enroll and start checking in.</p>
+    <section class="inventory-card">
+      <h2>Generic installer</h2>
+      <p>The installer prompts for a single-use token. Generate the token from a customer page and use it within 10 minutes.</p>
       <form method="post" action="{% url 'download-enrolled-agent' %}">
         {% csrf_token %}
-        <button class="primary download-button" type="submit">Download installer (.exe)</button>
+        <button class="primary" type="submit">Download generic installer (.exe)</button>
       </form>
-      <p class="download-note">One device per download. Run it within 10 minutes and keep the file private.</p>
     </section>
-    {% if token %}
-      <section class="inventory-card manual-token" aria-labelledby="token-heading">
-        <h2 id="token-heading">Enrollment token</h2>
-        <p>Paste this single-use token when the generic installer prompts. It expires in 10 minutes.</p>
-        <div class="token-row">
-          <input id="enrollment-token" aria-label="Enrollment token" value="{{ token }}" readonly spellcheck="false">
-          <button class="outline" id="copy-token" type="button" hidden>Copy token</button>
-        </div>
-        <span id="copy-status" class="secondary" role="status"></span>
-      </section>
-      <script src="{% static 'devices/enroll.js' %}" defer></script>
-    {% endif %}
-    <details class="inventory-card installation-options">
-      <summary>Other installation options</summary>
-      <ul>
-        <li><a href="{% url 'download-windows-exe' %}">Generic Windows agent</a> for upgrades</li>
-        <li><a href="{% url 'download-windows-agent' %}">Python pilot script</a></li>
-      </ul>
-      <form method="post" action="{% url 'enroll-device' %}">
-        {% csrf_token %}
-        <button class="outline" type="submit" name="action" value="manual-token">Generate a manual token</button>
-      </form>
-    </details>
+    <section class="inventory-card">
+      <h2>Customer installers</h2>
+      <ul>{% for customer in customers %}<li><a href="{% url 'customer-detail' customer.pk %}">{{ customer.name }}</a></li>
+      {% empty %}<li><a href="{% url 'customers' %}">Create a customer</a> to download an installer.</li>{% endfor %}</ul>
+    </section>
   {% endif %}
 </div>
 {% endblock %}

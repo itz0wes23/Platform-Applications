@@ -1,0 +1,7 @@
+{% csrf_token %}
+<input type="hidden" name="destination" value="{{ destination|default:shell_destination }}">
+{% if not destination and shell_target %}
+<input type="hidden" name="target" value="{{ shell_target }}">
+<input type="hidden" name="target_pk" value="{{ shell_target_pk }}">
+<input type="hidden" name="tab" value="{{ request.GET.tab }}">
+{% endif %}

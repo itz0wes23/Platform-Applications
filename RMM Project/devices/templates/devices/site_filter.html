@@ -1,0 +1,7 @@
+<label for="filter-site">Site</label>
+<select id="filter-site" name="site">
+  <option value="">All sites</option>
+  {% for site in sites %}
+    <option value="{{ site.pk }}"{% if site == selected_site %} selected{% endif %}>{{ site.name }}</option>
+  {% endfor %}
+</select>

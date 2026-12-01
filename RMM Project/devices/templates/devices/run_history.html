@@ -1,0 +1,16 @@
+{% extends "devices/shell.html" %}
+{% block title %}Run history{% endblock %}
+{% block workspace %}
+<div class="page-content">
+  <header class="page-header"><h1>Scheduled run history</h1></header>
+  {% if history_device %}<p>Showing {{ history_device.hostname }} · <a href="{% url 'run-history' %}">All devices in scope</a></p>{% endif %}
+  <div class="table-scroll"><table>
+    <thead><tr><th>Device</th><th>Operation</th><th>Started</th><th>Result</th></tr></thead>
+    <tbody>
+      {% for run in runs %}
+        <tr><td><a href="{% url 'device-detail' run.device_id %}">{{ run.device.hostname }}</a></td><td><a href="{% url 'scheduled-run' run.pk %}">{{ run.result.window_name|default:run.kind|capfirst }}</a></td><td>{{ run.started_at|date:"j M Y H:i:s T"|default:"Did not start" }}</td><td>{{ run.status|capfirst }}{% if run.result.message %}<div class="secondary">{{ run.result.message }}</div>{% endif %}</td></tr>
+      {% empty %}<tr><td colspan="4">No scheduled results received yet.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock %}

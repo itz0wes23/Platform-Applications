@@ -13,8 +13,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-VERSION = "0.2.28"
+VERSION = "0.2.36"
 ENROLLMENT_TRAILER = b"HOMELAB_RMM_ENROLL_V1"
+ENROLLMENT_ORIGIN_TRAILER = b"HOMELAB_RMM_ENROLL_V2"
 ENROLLMENT_TOKEN_LENGTH = 43
 DEFAULT_HTTPS_ORIGIN = "https://rmm.home.arpa"
 HTTP_FALLBACK_ORIGIN = "http://192.168.0.23:8000"
@@ -25,6 +26,15 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def server_origin(value):
+    origin = value.rstrip("/")
+    url = urlsplit(origin)
+    if (url.scheme not in ("http", "https") or not url.hostname or url.username is not None
+            or url.password is not None or url.path or url.query or url.fragment):
+        raise ValueError("Server must be an HTTP or HTTPS origin.")
+    return origin
+
+
 def send(origin, endpoint, secret, *, report=None):
     payload = {
         "hostname": socket.gethostname(),
@@ -33,16 +43,14 @@ def send(origin, endpoint, secret, *, report=None):
     }
     if report is not None:
         payload = report
-    fallback = origin == HTTP_FALLBACK_ORIGIN
-    if not fallback and urlsplit(origin).scheme != "https":
-        raise ValueError("Unexpected agent server address")
+    origin = server_origin(origin)
     request = Request(
         f"{origin}/api/agent/{endpoint}/",
         data=json.dumps(payload).encode(),
         headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
     )
     handlers = [NoRedirect()]
-    if fallback:
+    if urlsplit(origin).scheme == "http":
         handlers.append(ProxyHandler({}))
     with build_opener(*handlers).open(request, timeout=20) as response:
         return json.load(response)
@@ -59,11 +67,27 @@ def send_with_fallback(origin, endpoint, secret, *, report=None):
             "uptime_seconds": get_tick_count() // 1000,
         }
     try:
-        return send(origin, endpoint, secret, report=report), "HTTPS"
+        return send(origin, endpoint, secret, report=report), urlsplit(origin).scheme.upper()
     except (URLError, TimeoutError) as error:
-        if isinstance(error, HTTPError) and error.code not in (502, 503, 504):
+        if origin != DEFAULT_HTTPS_ORIGIN or (isinstance(error, HTTPError) and error.code not in (502, 503, 504)):
             raise
     return send(HTTP_FALLBACK_ORIGIN, endpoint, secret, report=report), "HTTP"
+
+
+def claim_reboot(config):
+    response, _ = send_with_fallback(config["server"], "reboot-jobs/claim", config["credential"], report={})
+    return response
+
+
+def report_reboot(config, job_id, status):
+    send_with_fallback(
+        config["server"], f"reboot-jobs/{job_id}/result", config["credential"], report={"status": status},
+    )
+
+
+def schedule_request(config, endpoint, report):
+    response, _ = send_with_fallback(config["server"], endpoint, config["credential"], report=report)
+    return response
 
 
 def run_powershell_collector(script_name, timeout):
@@ -127,12 +151,23 @@ def embedded_enrollment(executable):
         handle.seek(0, os.SEEK_END)
         payload_offset = handle.tell() - trailer_size
         if payload_offset < 0:
-            return None, None
+            return None, None, None
         handle.seek(payload_offset)
         payload = handle.read(trailer_size)
+        if payload.endswith(ENROLLMENT_ORIGIN_TRAILER):
+            size = int.from_bytes(payload[-len(ENROLLMENT_ORIGIN_TRAILER)-2:-len(ENROLLMENT_ORIGIN_TRAILER)], "big")
+            offset = payload_offset + ENROLLMENT_TOKEN_LENGTH - 2 - size
+            if not 1 <= size <= 4096 or offset < 0:
+                raise ValueError("Invalid enrollment payload size.")
+            handle.seek(offset)
+            enrollment = json.loads(handle.read(size))
+            token = enrollment["token"]
+            if token is not None and (not isinstance(token, str) or len(token) != ENROLLMENT_TOKEN_LENGTH or not token.isascii()):
+                raise ValueError("Invalid embedded enrollment token.")
+            return token, server_origin(enrollment["origin"]), offset
     if not payload.endswith(ENROLLMENT_TRAILER):
-        return None, None
-    return payload[:ENROLLMENT_TOKEN_LENGTH].decode("ascii"), payload_offset
+        return None, None, None
+    return payload[:ENROLLMENT_TOKEN_LENGTH].decode("ascii"), DEFAULT_HTTPS_ORIGIN, payload_offset
 
 
 def enroll(state, origin, *, token_stdin=False, token=None):
@@ -164,12 +199,12 @@ def setup(state):
 
     print(f"Homelab RMM Agent setup v{VERSION}")
     try:
-        token, payload_offset = embedded_enrollment(Path(sys.executable))
+        token, origin, payload_offset = embedded_enrollment(Path(sys.executable))
         if not (IDENTITY_DIR / "agent.json").is_file() and not state.is_file():
             if token is None:
                 print("Get a fresh enrollment token from the RMM dashboard.")
             try:
-                enroll(state, DEFAULT_HTTPS_ORIGIN, token=token)
+                enroll(state, origin or DEFAULT_HTTPS_ORIGIN, token=token)
             except HTTPError as error:
                 if token and error.code == 401:
                     raise ValueError("This enrollment download expired or was already used. Download a fresh installer.") from error
@@ -189,8 +224,13 @@ def setup(state):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=f"Homelab RMM Agent {VERSION}")
-    parser.add_argument("action", nargs="?", choices=("setup", "enroll", "check-in", "inventory", "patch-scan", "install-service", "service", "update-worker", "refresh-patch-collector", "scan-dispatch", "scan-service", "watchdog-service"))
-    parser.add_argument("--server", help="HTTPS origin, defaults to https://rmm.home.arpa on enrollment")
+    parser.add_argument("action", nargs="?", choices=(
+        "setup", "enroll", "check-in", "inventory", "patch-scan", "install-service", "service",
+        "update-worker", "refresh-patch-collector", "scan-dispatch", "scan-service", "watchdog-service",
+        "uninstall", "reboot",
+    ))
+    parser.add_argument("--mode", choices=("force", "polite-forced", "polite"), help="restart behavior")
+    parser.add_argument("--server", help="HTTP or HTTPS origin for enrollment")
     parser.add_argument("--token-stdin", action="store_true", help="read enrollment token from standard input")
     args = parser.parse_args()
     action = args.action
@@ -200,6 +240,8 @@ def main():
         parser.error("specify an action")
     if (args.server or args.token_stdin) and action != "enroll":
         parser.error("--server and --token-stdin are only valid during enrollment")
+    if (action == "reboot") != (args.mode is not None):
+        parser.error("--mode is required for reboot and is only valid with that action")
     if platform.system() != "Windows":
         parser.exit(1, "Run this agent on Windows.\n")
 
@@ -207,6 +249,18 @@ def main():
     if action not in ("service", "update-worker", "refresh-patch-collector", "scan-dispatch", "scan-service", "watchdog-service"):
         state = Path(os.environ["LOCALAPPDATA"]) / "HomelabRMM" / "agent.json"
     try:
+        if action in ("uninstall", "reboot"):
+            from windows_service import reboot_windows, request_elevation, uninstall_service
+
+            elevation_args = "uninstall" if action == "uninstall" else f"reboot --mode {args.mode}"
+            if request_elevation(elevation_args):
+                return 0
+            if action == "uninstall":
+                uninstall_service(state)
+                print("Homelab RMM Agent removed.")
+            else:
+                reboot_windows(args.mode)
+            return 0
         if action == "watchdog-service":
             from windows_service import dispatch_watchdog_service
 
@@ -215,7 +269,9 @@ def main():
         if action == "scan-service":
             from windows_service import dispatch_scan_service
 
-            dispatch_scan_service(poll_patch_job, update_patch_job, update_install_job)
+            dispatch_scan_service(
+                poll_patch_job, update_patch_job, update_install_job, claim_reboot, report_reboot, schedule_request,
+            )
             return 0
         if action == "scan-dispatch":
             from windows_service import read_identity, run_requested_scan
@@ -230,7 +286,7 @@ def main():
         if action == "update-worker":
             from windows_updater import run_update_worker
 
-            run_update_worker(HTTP_FALLBACK_ORIGIN, VERSION)
+            run_update_worker(DEFAULT_HTTPS_ORIGIN, HTTP_FALLBACK_ORIGIN, VERSION)
             return 0
         if action == "setup":
             return setup(state)
@@ -243,13 +299,10 @@ def main():
         elif action == "install-service":
             from windows_service import install_service
 
-            _, payload_offset = embedded_enrollment(Path(sys.executable))
+            _, _, payload_offset = embedded_enrollment(Path(sys.executable))
             install_service(state, payload_offset)
         elif action == "enroll":
-            origin = (args.server or DEFAULT_HTTPS_ORIGIN).rstrip("/")
-            url = urlsplit(origin)
-            if url.scheme != "https" or not url.hostname or url.username or url.path or url.query or url.fragment:
-                parser.error("--server must be an HTTPS origin")
+            origin = server_origin(args.server or DEFAULT_HTTPS_ORIGIN)
             enroll(state, origin, token_stdin=args.token_stdin)
         else:
             config = json.loads(state.read_text(encoding="utf-8"))

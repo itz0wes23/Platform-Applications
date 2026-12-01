@@ -1,0 +1,5 @@
+<form method="post" action="{% url 'move-device' device.pk %}">
+  {% csrf_token %}
+  {{ location_form.as_p }}
+  <button class="outline" type="submit">Move device</button>
+</form>

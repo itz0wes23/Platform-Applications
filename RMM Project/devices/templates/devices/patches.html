@@ -29,6 +29,9 @@
 <div class="inventory-grid">
   <section class="inventory-card">
     <h2>Windows update scan</h2>
+    {% if effective_patch %}
+      <p>Scheduled patching · {{ effective_patch.status_label }}{% if effective_patch.profile_name %} · {{ effective_patch.profile_name }}{% endif %}{% if effective_patch.source %} · {{ effective_patch.source.level|capfirst }}{% if effective_patch.source.level == "site" %} ({{ device.site.name }}){% elif effective_patch.source.level == "customer" %} ({{ device.customer.name }}){% endif %}{% endif %}</p>
+    {% endif %}
     {% include "devices/patch_status.html" %}
     {% if device.patch_scan_at %}<p class="secondary">Last successful scan {{ device.patch_scan_at|date:"j M Y, H:i:s T" }}</p>{% endif %}
     {% if device.patch_scan_error %}<p class="patch-notice">{{ device.patch_scan_error }}</p>{% endif %}

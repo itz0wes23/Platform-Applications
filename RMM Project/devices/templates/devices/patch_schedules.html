@@ -1,0 +1,75 @@
+{% extends "devices/shell.html" %}
+{% load tz %}
+{% block title %}Patch Schedules{% endblock %}
+{% block workspace %}
+<div class="page-content customer-management">
+  <header class="page-header"><h1>Patch Schedules</h1></header>
+  <form method="get" role="search" class="patch-schedule-filters">
+    <label>Device
+      <input type="search" name="q" value="{{ query }}" placeholder="Search devices">
+    </label>
+    <label>Profile
+      <select name="profile">
+        <option value="">All profiles</option>
+        {% for item in profiles %}
+          <option value="{{ item.pk }}"{% if item.pk|stringformat:"s" == selected_profile %} selected{% endif %}>{{ item.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Schedule
+      <select name="kind"><option value="">All types</option>
+        {% for key, label in schedule_kinds %}<option value="{{ key }}"{% if key == kind %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Status
+      <select name="status">
+        <option value="">All states</option>
+        <option value="managed"{% if status == "managed" %} selected{% endif %}>Managed</option>
+        <option value="unmanaged"{% if status == "unmanaged" %} selected{% endif %}>Unmanaged</option>
+      </select>
+    </label>
+    <label>Next window from <input type="date" name="from" value="{{ date_from }}"></label>
+    <label>Next window to <input type="date" name="to" value="{{ date_to }}"></label>
+    <button class="outline" type="submit">Filter</button>
+    {% if filters %}<a href="{% url 'patch-schedules' %}">Clear</a>{% endif %}
+  </form>
+  {% if date_error %}<p class="patch-notice" role="alert">{{ date_error }}</p>{% endif %}
+  <p class="secondary">Upcoming times are estimates in each profile’s time zone. Actual runs depend on the device being powered on and the agent’s saved configuration.</p>
+  <div class="table-scroll management-table patch-fleet">
+    <table>
+      <thead><tr>
+        <th scope="col">Device</th><th scope="col">Customer / site</th><th scope="col">Effective profile / source</th>
+        <th scope="col">Next detection</th><th scope="col">Next installation</th><th scope="col">Next reboot</th>
+        <th scope="col">Last detection</th><th scope="col">Last installation</th><th scope="col">Agent configuration</th><th scope="col">Last scheduled result</th>
+      </tr></thead>
+      <tbody>
+        {% for row in page %}
+          <tr>
+            <th scope="row"><a href="{% url 'device-detail' row.device.pk %}?tab=schedules">{{ row.device.hostname }}</a></th>
+            <td>{{ row.device.customer|default:"—" }}<br><span class="secondary">{{ row.device.site|default:"—" }}</span></td>
+            <td>
+              {% if row.effective.profile_id %}<a href="{% url 'patch-profile-edit' row.effective.profile_id %}">{{ row.effective.profile_name }}</a><br>{% endif %}
+              {{ row.effective.status_label }}{% if row.effective.source %}<br><span class="secondary">{{ row.source }}</span>{% endif %}
+              {% if row.effective.configuration.timezone %}<br><span class="secondary">{{ row.effective.configuration.timezone }}</span>{% endif %}
+            </td>
+            {% localtime off %}
+            <td class="device-date">{{ row.upcoming.scan|date:"j M, H:i T"|default:"—" }}</td>
+            <td class="device-date">{{ row.upcoming.install|date:"j M, H:i T"|default:"—" }}</td>
+            <td class="device-date">
+              {% if row.upcoming.patch_reboot %}<div>Patch · {{ row.upcoming.patch_reboot|date:"j M, H:i T" }}</div>{% endif %}
+              {% if row.upcoming.scheduled_reboot %}<div>Maintenance · {{ row.upcoming.scheduled_reboot|date:"j M, H:i T" }}</div>{% endif %}
+              {% if not row.upcoming.patch_reboot and not row.upcoming.scheduled_reboot %}—{% endif %}
+            </td>
+            {% endlocaltime %}
+            <td class="device-date">{{ row.device.patch_scan_at|date:"j M, H:i T"|default:"—" }}</td>
+            <td class="device-date">{{ row.last_install|date:"j M, H:i T"|default:"—" }}</td>
+            <td>{% include "devices/patch_delivery.html" %}</td>
+            <td>{% if row.last_run %}<a href="{% url 'scheduled-run' row.last_run.pk %}">{{ row.last_run.status|capfirst }}</a>{% if row.last_run.result.message %}<div class="secondary">{{ row.last_run.result.message|truncatechars:120 }}</div>{% endif %}{% else %}—{% endif %}</td>
+          </tr>
+        {% empty %}<tr><td colspan="10" class="table-empty">No Windows devices match this scope and filter.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "devices/patch_pagination.html" %}
+</div>
+{% endblock %}

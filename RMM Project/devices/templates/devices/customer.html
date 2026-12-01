@@ -1,0 +1,109 @@
+{% extends "devices/shell.html" %}
+{% load static %}
+{% block title %}{{ customer.name }}{% endblock %}
+{% block workspace %}
+{% url 'customer-detail' customer.pk as detail_url %}
+<div class="page-content customer-management">
+  <header class="page-header">
+    <h1 class="management-name">{% include "devices/org_icon.html" with icon="building" only %}{{ customer.name }}</h1>
+    <div class="management-actions">
+      <a class="outline management-button" href="{{ detail_url }}?tab=settings">Edit customer</a>
+      {% if not shell_scope.site %}<a class="primary management-button" href="{{ detail_url }}?tab=sites&amp;add_site=1#site-form">Add site</a>{% endif %}
+    </div>
+  </header>
+
+  <dl class="management-counts">
+    <div><dt>Sites</dt><dd>{{ counts.site_total }}</dd></div>
+    <div><dt>Total devices</dt><dd>{{ counts.device_total }}</dd></div>
+    <div><dt>Online</dt><dd>{{ counts.device_online }}</dd></div>
+    <div><dt>Offline</dt><dd>{{ counts.device_offline }}</dd></div>
+  </dl>
+  <nav class="management-tabs" aria-label="Customer management">
+    {% for name in tabs %}
+    <a href="{{ detail_url }}?tab={{ name }}"{% if name == tab %} aria-current="page"{% endif %}>{{ name|capfirst }}</a>
+    {% endfor %}
+  </nav>
+  {% if error %}<p class="app-message" role="alert">{{ error }}</p>{% endif %}
+
+  {% if tab == "overview" %}
+    <section class="management-section">
+      <h2>Device updates</h2>
+      <p>{{ counts.device_updates }} of {{ counts.device_total }} devices have updates available from a recent successful scan.</p>
+      {% include "devices/scope_action.html" with scope_customer=customer label="Open customer scope" destination="devices" %}
+    </section>
+  {% elif tab == "sites" %}
+    {% if show_site_form %}
+      <section class="management-section" id="site-form">
+        <h2>{% if edit_site %}Edit site{% else %}Add site{% endif %}</h2>
+        <form method="post" action="{{ detail_url }}?tab=sites">
+          {% csrf_token %}{{ form.as_p }}
+          {% if edit_site %}<input type="hidden" name="site" value="{{ edit_site.pk }}">{% endif %}
+          <button class="primary" type="submit" name="action" value="{% if edit_site %}edit-site{% else %}site{% endif %}">Save site</button>
+          <a href="{{ detail_url }}?tab=sites">Cancel</a>
+        </form>
+      </section>
+    {% endif %}
+    <div class="table-scroll management-table management-metrics">
+      <table>
+        <thead><tr><th scope="col">Site</th><th scope="col">Devices</th><th scope="col">Online</th><th scope="col">Offline</th><th scope="col"><abbr title="Devices with available updates">Updates</abbr></th><th scope="col">Actions</th></tr></thead>
+        <tbody>
+          {% for site in sites %}
+            <tr>
+              <th scope="row"><span class="management-name">{% include "devices/org_icon.html" with icon="site" only %}{{ site.name }}</span></th>
+              <td>{{ site.device_total }}</td><td>{{ site.device_online }}</td><td>{{ site.device_offline }}</td><td>{{ site.device_updates }}</td>
+              <td><div class="management-actions">
+                <a href="{{ detail_url }}?tab=sites&amp;edit_site={{ site.pk }}#site-form">Edit site</a>
+                {% include "devices/scope_action.html" with scope_customer=customer scope_site=site label="Open site scope" destination="devices" %}
+              </div></td>
+            </tr>
+          {% empty %}<tr><td colspan="6" class="table-empty">No sites yet.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% elif tab == "devices" %}
+    <div class="table-scroll management-table">
+      <table>
+        <thead><tr><th scope="col">Device</th><th scope="col">Site</th><th scope="col">Status</th></tr></thead>
+        <tbody>
+          {% for device in devices %}
+            <tr><th scope="row"><a href="{% url 'device-detail' device.pk %}">{{ device.hostname }}</a></th>
+              <td>{{ device.site.name|default:"No site" }}</td>
+              <td>{% if device.last_seen and device.last_seen > online_cutoff %}Online{% else %}Offline{% endif %}</td></tr>
+          {% empty %}<tr><td colspan="3" class="table-empty">{% if selected_site %}No devices assigned to this site.{% else %}No devices assigned.{% endif %}</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% elif tab == "settings" %}
+    <section class="management-section">
+      <h2>Customer settings</h2>
+      <form method="post" action="{{ detail_url }}?tab=settings">
+        {% csrf_token %}{{ customer_form.as_p }}
+        <button class="primary" type="submit" name="action" value="edit-customer">Save customer</button>
+      </form>
+    </section>
+    <section class="management-section">
+      <h2>Windows enrollment</h2>
+      <p>Choose a site if known. Each installer or token enrolls one device and expires in 10 minutes.</p>
+      <form method="post" action="{{ detail_url }}?tab=settings">
+        {% csrf_token %}
+        <label for="enroll-site">Site</label>
+        <select name="site" id="enroll-site">
+          {% if not shell_scope.site %}<option value="">No site</option>{% endif %}
+          {% for site in sites %}<option value="{{ site.pk }}"{% if site == token_site %} selected{% endif %}>{{ site.name }}</option>{% endfor %}
+        </select>
+        <button class="primary" type="submit" formaction="{% url 'customer-installer' customer.pk %}">Download customer installer (.exe)</button>
+        <button class="outline" type="submit" name="action" value="token">Generate token for generic installer</button>
+      </form>
+      {% if token %}
+        <p>Single-use token for {{ customer.name }}{% if token_site %} · {{ token_site.name }}{% endif %}.</p>
+        <div class="token-row">
+          <input id="enrollment-token" aria-label="Enrollment token" value="{{ token }}" readonly spellcheck="false">
+          <button class="outline" id="copy-token" type="button" hidden>Copy token</button>
+        </div>
+        <span id="copy-status" class="secondary" role="status"></span>
+        <script src="{% static 'devices/enroll.js' %}" defer></script>
+      {% endif %}
+    </section>
+  {% endif %}
+</div>
+{% endblock %}

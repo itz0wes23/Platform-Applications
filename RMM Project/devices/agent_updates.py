@@ -1,10 +1,8 @@
 import json
 from datetime import timedelta
-from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
 from django.conf import settings
-from django.contrib.admin.views.decorators import staff_member_required
 from django.db import transaction
 from django.http import FileResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -15,8 +13,9 @@ from django.views.decorators.http import require_GET, require_POST
 
 from agent.windows.updater.release_signature import verify_manifest, version_parts
 
-from .enrollment import agent_secret, agent_transport, digest
+from .enrollment import agent_transport, authenticated_windows_device
 from .models import AgentUpdate, Device
+from .scope import scoped_devices, staff_required
 
 PENDING = ("queued", "installing")
 FULL_INSTALL_VERSION = (0, 2, 26)
@@ -70,13 +69,13 @@ def can_update(device, release):
         return False
 
 
-@staff_member_required(login_url="login")
+@staff_required
 @require_POST
 def queue_agent_update(request, pk):
-    if not request.is_secure():
-        return JsonResponse({"error": "Use the HTTPS dashboard to queue an agent update"}, status=403)
+    if not agent_transport(request):
+        return JsonResponse({"error": "Use HTTPS or the configured LAN address to queue an agent update"}, status=403)
     with transaction.atomic():
-        device = get_object_or_404(Device.objects.select_for_update(), pk=pk)
+        device = get_object_or_404(scoped_devices(request, Device.objects.select_for_update()), pk=pk)
         release = release_files()
         if not can_update(device, release):
             return JsonResponse({"error": "There is no applicable agent release"}, status=409)
@@ -95,18 +94,10 @@ def queue_agent_update(request, pk):
     return redirect("device-detail", pk=device.pk)
 
 
-def authenticated_device(request):
-    if not agent_transport(request):
-        return None
-    return Device.objects.filter(
-        platform=Device.Platform.WINDOWS, agentcredential__digest=digest(agent_secret(request))
-    ).first()
-
-
 @require_GET
 @never_cache
 def offer_agent_update(request):
-    device = authenticated_device(request)
+    device = authenticated_windows_device(request)
     if device is None:
         return JsonResponse({"error": "A device credential and an enabled agent transport are required"}, status=401)
     updater_version = request.headers.get("X-RMM-Updater-Version", "")
@@ -129,7 +120,7 @@ def offer_agent_update(request):
 @require_GET
 @never_cache
 def download_agent_release(request, pk):
-    device = authenticated_device(request)
+    device = authenticated_windows_device(request)
     if device is None:
         return JsonResponse({"error": "Invalid device credential or transport"}, status=401)
     job = get_object_or_404(AgentUpdate, pk=pk, device=device, status__in=PENDING)
@@ -143,7 +134,7 @@ def download_agent_release(request, pk):
 @require_POST
 @never_cache
 def report_agent_update(request, pk):
-    device = authenticated_device(request)
+    device = authenticated_windows_device(request)
     if device is None:
         return JsonResponse({"error": "Invalid device credential or transport"}, status=401)
     try:

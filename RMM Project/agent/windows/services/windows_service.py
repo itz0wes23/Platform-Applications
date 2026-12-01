@@ -19,6 +19,7 @@ import win32event
 import win32security
 import win32service
 import win32serviceutil
+import win32ts
 from win32com.client import Dispatch
 
 SERVICE_NAME = "HomelabRmmAgent"
@@ -52,7 +53,7 @@ def run_system_tool(tool, *arguments):
     subprocess.run([str(system_directory / tool), *map(str, arguments)], check=True)
 
 
-def request_elevation():
+def request_elevation(action="setup"):
     if ctypes.windll.shell32.IsUserAnAdmin():
         return False
     run_as = ctypes.windll.shell32.ShellExecuteW
@@ -64,16 +65,58 @@ def request_elevation():
     previous = os.environ.get("PYINSTALLER_RESET_ENVIRONMENT")
     os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     try:
-        result = run_as(None, "runas", sys.executable, "setup", None, 1)
+        result = run_as(None, "runas", sys.executable, action, None, 1)
     finally:
         if previous is None:
             os.environ.pop("PYINSTALLER_RESET_ENVIRONMENT", None)
         else:
             os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = previous
     if not result or result <= 32:
-        ctypes.windll.user32.MessageBoxW(None, "Administrator approval is required to install the service.",
+        ctypes.windll.user32.MessageBoxW(None, "Administrator approval is required for this action.",
                                          "Homelab RMM Agent", 0x10)
     return True
+
+
+def uninstall_service(local_identity):
+    verify_install_path(INSTALL_DIR)
+    if Path(sys.executable).resolve().is_relative_to(INSTALL_DIR.resolve()):
+        raise ValueError("Run uninstall from a copy of the agent outside Program Files.")
+    with service_setup_lock(0) as acquired:
+        if not acquired:
+            raise ValueError("Wait for the agent setup or update to finish before uninstalling.")
+        pythoncom.CoInitialize()
+        try:
+            scheduler = Dispatch("Schedule.Service")
+            scheduler.Connect()
+            folder = scheduler.GetFolder("\\")
+            task_names = {PATCH_TASK_NAME, PATCH_INSTALL_TASK_NAME, SCAN_DISPATCH_TASK_NAME, UPDATER_TASK_NAME}
+            tasks = [(task, task.Enabled) for task in folder.GetTasks(1) if task.Name in task_names]
+            for task, _ in tasks:
+                task.Enabled = False
+            active_task = next((task.Name for task, _ in tasks if task.GetInstances(0).Count), None)
+            if active_task:
+                for task, enabled in tasks:
+                    task.Enabled = enabled
+                raise ValueError(f"Wait for {active_task} to finish before uninstalling.")
+            for name in (WATCHDOG_SERVICE_NAME, SCAN_SERVICE_NAME, SERVICE_NAME):
+                try:
+                    status = win32serviceutil.QueryServiceStatus(name)[1]
+                except pywintypes.error as error:
+                    if error.winerror == 1060:
+                        continue
+                    raise
+                if status not in (win32service.SERVICE_STOPPED, win32service.SERVICE_STOP_PENDING):
+                    win32serviceutil.StopService(name)
+                win32serviceutil.WaitForServiceStatus(name, win32service.SERVICE_STOPPED, 60)
+                win32serviceutil.RemoveService(name)
+            for task in folder.GetTasks(1):
+                if task.Name in task_names:
+                    folder.DeleteTask(task.Name, 0)
+            if INSTALL_DIR.exists():
+                shutil.rmtree(INSTALL_DIR)
+            local_identity.unlink(missing_ok=True)
+        finally:
+            pythoncom.CoUninitialize()
 
 
 def copy_agent(source, destination, payload_offset):
@@ -482,6 +525,11 @@ def handle_install_request(config, discovery, installer, job, update_install):
         result = json.loads(result_path.read_text(encoding="utf-8"))
         job_id = result.pop("job_id")
         update_install(config, job_id, result)
+        for row in result["results"]:
+            servicemanager.LogInfoMsg(
+                f"Patch install {job_id}: {row['update_id']} revision {row['revision']} "
+                f"{row['status']} (HRESULT {row['hresult']}): {row['message']}"
+            )
         request_path.unlink(missing_ok=True)
         result_path.unlink()
         if discovery.State not in (2, 4):
@@ -497,6 +545,7 @@ def handle_install_request(config, discovery, installer, job, update_install):
     if request_path.is_file():
         request = json.loads(request_path.read_text(encoding="utf-8"))
         if request["job_id"] == job_id:
+            servicemanager.LogErrorMsg(f"Patch install {job_id} stopped without a result.")
             update_install(config, job_id, {
                 "results": install_failure_rows(job["updates"], "The Windows installation task stopped without a result. Scan before retrying."),
                 "reboot_required": None,
@@ -511,6 +560,7 @@ def handle_install_request(config, discovery, installer, job, update_install):
     try:
         prepare_install_request(job, request_path)
         installer.Run(None)
+        servicemanager.LogInfoMsg(f"Patch install {job_id} started with {len(job['updates'])} updates.")
     except (OSError, ValueError, TypeError, KeyError, pywintypes.error, pywintypes.com_error) as error:
         update_install(config, job_id, {
             "results": install_failure_rows(job["updates"], str(error).replace("\x00", "")),
@@ -550,6 +600,7 @@ def run_requested_scan(config, poll_job, update_job, update_install):
             return
         try:
             task.Run(None)
+            servicemanager.LogInfoMsg(f"Patch scan job {job_id} started.")
         except (pywintypes.error, pywintypes.com_error) as error:
             message = f"Could not start the Windows discovery task: {error}".replace("\x00", "")
             update_job(config, job_id, "failed", error=message[:500])
@@ -644,8 +695,31 @@ def dispatch_watchdog_service():
     host_service(WatchdogService)
 
 
-def dispatch_scan_service(poll_job, update_job, update_install):
-    from threading import Event
+def run_patch_schedule(stop_requested, request):
+    from advanced_patch_schedule import AdvancedWindowsSchedule
+
+    scheduler = None
+    next_sync = 0
+    while not stop_requested.is_set():
+        try:
+            if scheduler is None:
+                scheduler = AdvancedWindowsSchedule(IDENTITY_DIR, run_system_tool, servicemanager.LogErrorMsg)
+                next_sync = 0
+            if time.monotonic() >= next_sync:
+                try:
+                    scheduler.sync(read_identity(), request)
+                except (OSError, KeyError, ValueError) as error:
+                    servicemanager.LogErrorMsg(f"Patch schedule sync failed: {error}")
+                next_sync = time.monotonic() + INTERVAL_SECONDS
+            scheduler.run_due(stop_requested)
+        except (OSError, KeyError, ValueError, subprocess.SubprocessError, pywintypes.error) as error:
+            servicemanager.LogErrorMsg(f"Patch schedule failed: {error}")
+            scheduler = None
+        stop_requested.wait(5)
+
+
+def dispatch_scan_service(poll_job, update_job, update_install, claim_reboot, report_reboot, schedule_request):
+    from threading import Event, Thread
 
     class ScanDispatcher(win32serviceutil.ServiceFramework):
         _svc_name_ = SCAN_SERVICE_NAME
@@ -660,6 +734,12 @@ def dispatch_scan_service(poll_job, update_job, update_install):
             self.stop_requested.set()
 
         def SvcDoRun(self):
+            Thread(
+                target=run_patch_schedule, args=(self.stop_requested, schedule_request), daemon=True,
+            ).start()
+            Thread(
+                target=process_reboots, args=(self.stop_requested, claim_reboot, report_reboot), daemon=True,
+            ).start()
             while not self.stop_requested.is_set():
                 try:
                     run_requested_scan(read_identity(), poll_job, update_job, update_install)
@@ -672,6 +752,134 @@ def dispatch_scan_service(poll_job, update_job, update_install):
 
 def read_identity():
     return json.loads((IDENTITY_DIR / "agent.json").read_text(encoding="utf-8"))
+
+
+def process_reboots(stop_requested, claim, report):
+    while not stop_requested.is_set():
+        try:
+            config = read_identity()
+            offer = claim(config)
+            job_id = offer["job"]
+            if job_id is not None:
+                def update(status):
+                    report(config, job_id, status)
+
+                try:
+                    mode = offer["mode"]
+                    if mode not in ("force", "polite-forced", "polite"):
+                        raise ValueError("Invalid restart mode.")
+                    outcome = reboot_windows(
+                        mode, before_restart=lambda: prepare_remote_restart(update), stop_requested=stop_requested,
+                    )
+                    if outcome in ("declined", "failed", "no_session", "no_response", "busy"):
+                        update(outcome)
+                except (OSError, ValueError, KeyError, subprocess.SubprocessError, pywintypes.error, pywintypes.com_error) as error:
+                    servicemanager.LogErrorMsg(f"Restart job {job_id} failed: {error}")
+                    update("failed")
+        except (OSError, ValueError, KeyError) as error:
+            servicemanager.LogErrorMsg(f"Restart dispatcher failed: {error}")
+        stop_requested.wait(INTERVAL_SECONDS)
+
+
+def prepare_remote_restart(update):
+    pythoncom.CoInitialize()
+    try:
+        scheduler = Dispatch("Schedule.Service")
+        scheduler.Connect()
+        tasks = scheduler.GetFolder("\\").GetTasks(1)
+        maintenance_tasks = (PATCH_TASK_NAME, PATCH_INSTALL_TASK_NAME, UPDATER_TASK_NAME)
+        if any(task.Name in maintenance_tasks and task.GetInstances(0).Count for task in tasks):
+            return False
+        update("restart_requested")
+        return True
+    finally:
+        pythoncom.CoUninitialize()
+
+
+def reboot_prompt_session(console_session):
+    sessions = win32ts.WTSEnumerateSessions(win32ts.WTS_CURRENT_SERVER_HANDLE, 1, 0)
+    active = []
+    for session in sessions:
+        session_id = session["SessionId"]
+        if session_id and session["State"] == win32ts.WTSActive:
+            username = win32ts.WTSQuerySessionInformation(
+                win32ts.WTS_CURRENT_SERVER_HANDLE, session_id, win32ts.WTSUserName,
+            )
+            if username:
+                active.append(session_id)
+    return console_session if console_session in active else min(active, default=None)
+
+
+def reboot_windows(mode, *, before_restart=None, stop_requested=None):
+    from ctypes import wintypes
+    console_session = ctypes.windll.kernel32.WTSGetActiveConsoleSessionId
+    console_session.restype = wintypes.DWORD
+    send_message = ctypes.WinDLL("wtsapi32", use_last_error=True).WTSSendMessageW
+    send_message.argtypes = (
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, wintypes.DWORD,
+        wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), wintypes.BOOL,
+    )
+    send_message.restype = wintypes.BOOL
+
+    force = mode != "polite"
+    if mode != "force":
+        deadline = time.monotonic() + (7200 if force else 120)
+        while time.monotonic() < deadline:
+            if stop_requested is not None and stop_requested.is_set():
+                return "failed"
+            remaining = deadline - time.monotonic()
+            wait = max(1, int(remaining / 2 if force else remaining))
+            remind_at = time.monotonic() + wait
+            session = reboot_prompt_session(console_session())
+            if session is not None:
+                message = "Restart Windows now? Save your work before selecting Yes."
+                if force:
+                    message += (
+                        f" Windows will restart in at most {int(remaining / 60 + 1)} minutes."
+                        f" Select No to ask again in {wait} seconds."
+                    )
+                title = "Homelab RMM maintenance"
+                response = wintypes.DWORD()
+                shown = send_message(
+                    None, session, title, len(title.encode("utf-16-le")),
+                    message, len(message.encode("utf-16-le")), 0x124, wait,
+                    ctypes.byref(response), True,
+                )
+                if not shown:
+                    servicemanager.LogErrorMsg(f"Reboot prompt failed: Windows error {ctypes.get_last_error()}.")
+                if shown and response.value == 6:
+                    break
+                if not force:
+                    return "declined" if shown and response.value == 7 else "no_response"
+            if not force:
+                print("No signed-in Windows session was available for the restart prompt.")
+                return "no_session"
+            if session is None or not shown:
+                remind_at = min(remind_at, time.monotonic() + 30)
+            delay = max(0, min(remind_at, deadline) - time.monotonic())
+            if stop_requested is None:
+                time.sleep(delay)
+            elif stop_requested.wait(delay):
+                return "failed"
+    if stop_requested is not None and stop_requested.is_set():
+        return "failed"
+    from advanced_patch_schedule import patch_admission
+    from windows_schedule import update_lock
+
+    with patch_admission() as admitted, update_lock() as update_idle:
+        if not admitted or not update_idle:
+            if before_restart is None:
+                print("Windows Update is busy. Try again after patch work completes.")
+            return "busy"
+        if before_restart is not None and not before_restart():
+            return "busy"
+        servicemanager.LogInfoMsg(f"Windows restart requested ({mode}).")
+        arguments = ["/r", "/t", "0"]
+        if force:
+            arguments.append("/f")
+        run_system_tool("shutdown.exe", *arguments)
+    return "restart_requested"
 
 
 def dispatch_service(check_in, report_inventory, upload_patch_report):
@@ -707,8 +915,16 @@ def dispatch_service(check_in, report_inventory, upload_patch_report):
                 try:
                     report = report_path.read_text(encoding="utf-8")
                     if report != last_report:
-                        upload_patch_report(read_identity(), json.loads(report))
+                        snapshot = json.loads(report)
+                        upload_patch_report(read_identity(), snapshot)
                         last_report = report
+                        if snapshot.get("error"):
+                            servicemanager.LogErrorMsg(f"Patch scan {snapshot.get('scan_id')} failed: {snapshot['error']}")
+                        else:
+                            servicemanager.LogInfoMsg(
+                                f"Patch scan {snapshot.get('scan_id')} uploaded. "
+                                f"Available updates: {len(snapshot.get('updates', []))}."
+                            )
                 except FileNotFoundError:
                     pass
                 except (OSError, ValueError, KeyError) as error:

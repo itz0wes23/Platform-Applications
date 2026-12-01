@@ -1,0 +1,21 @@
+{% extends "devices/shell.html" %}
+{% block title %}Bulk patch scan{% endblock %}
+{% block workspace %}
+<div class="page-content">
+  <header class="page-header"><h1>Bulk patch scan</h1></header>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if results %}
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">Device</th><th scope="col">Result</th></tr></thead>
+        <tbody>
+          {% for device, result in results %}
+            <tr><th scope="row">{{ device }}</th><td>{{ result }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+  <p><a href="{% url 'devices' %}">Back to devices</a></p>
+</div>
+{% endblock %}

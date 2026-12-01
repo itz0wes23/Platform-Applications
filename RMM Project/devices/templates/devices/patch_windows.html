@@ -1,0 +1,90 @@
+{% extends "devices/shell.html" %}
+{% load static tz %}
+{% block title %}Scheduling windows · {{ profile.name }}{% endblock %}
+{% block workspace %}
+<div class="page-content patch-management">
+  <a class="back-link" href="{% url 'patch-profile-edit' profile.pk %}">Back to profile</a>
+  <header class="page-header">
+    <h1>{{ profile.name }} · {% if duplicate %}Duplicate window{% elif new %}Add window{% elif current %}Edit window{% else %}Scheduling windows{% endif %}</h1>
+    {% if schedule_timezone %}<p class="secondary">{{ schedule_timezone }} · {% if advanced %}Advanced scheduling{% else %}Legacy compatibility{% endif %}</p>{% endif %}
+  </header>
+  {% if error %}<p class="patch-notice" role="alert">{{ error }}</p>{% endif %}
+  {% if form %}
+    <form method="post" data-window-form>
+      {% csrf_token %}
+      {{ form.non_field_errors }}
+      <section class="inventory-card patch-fields">
+        {% for field in form %}
+          {% if field.is_hidden %}{{ field }}{{ field.errors }}
+          {% else %}
+            <div class="patch-field" data-window-field="{{ field.name }}">
+              {% if field.use_fieldset %}<fieldset class="patch-choices"><legend>{{ field.label }}</legend>{{ field }}{{ field.errors }}</fieldset>
+              {% else %}{{ field.label_tag }}{{ field }}{{ field.errors }}{% endif %}
+              {% if field.help_text %}<p class="secondary">{{ field.help_text }}</p>{% endif %}
+            </div>
+          {% endif %}
+        {% endfor %}
+      </section>
+      {% if review %}
+        <section class="inventory-card patch-review">{% include "devices/patch_impact.html" %}</section>
+        <input type="hidden" name="review" value="{{ review.token }}">
+        <button class="primary" type="submit" name="intent" value="{{ action }}"{% if review.upgrade_required %} disabled{% endif %}>{% if action == "delete" %}Delete window{% else %}Save window{% endif %}</button>
+      {% elif not read_only %}
+        <button class="primary" type="submit">Preview changes</button>
+        {% if current and not duplicate %}<button class="outline" type="submit" name="intent" value="delete" formnovalidate>Preview deletion</button>{% endif %}
+      {% endif %}
+      <a href="{% url 'patch-profile-windows' profile.pk %}">Back to windows</a>
+    </form>
+  {% else %}
+    {% if not read_only %}
+      <form method="post">
+        {% csrf_token %}
+        {% if review %}
+          <section class="inventory-card patch-review">{% include "devices/patch_impact.html" %}</section>
+          <input type="hidden" name="review" value="{{ review.token }}">
+          <button class="primary" type="submit" name="intent" value="{{ action }}"{% if review.upgrade_required %} disabled{% endif %}>{% if action == "promote" %}Enable advanced scheduling{% else %}Restore legacy scheduling{% endif %}</button>
+          <a href="{% url 'patch-profile-windows' profile.pk %}">Cancel preview</a>
+        {% elif advanced %}
+          <button class="outline" type="submit" name="intent" value="restore_legacy">Preview restoring legacy scheduling</button>
+        {% else %}
+          <p>Enable advanced scheduling to manage individual windows. Devices continue to use their current configuration until you apply the change.</p>
+          <button class="primary" type="submit" name="intent" value="promote">Preview advanced scheduling</button>
+        {% endif %}
+      </form>
+    {% endif %}
+    <div class="patch-profile-actions">
+      {% for key, title, rows in window_sections %}
+        <section class="panel inventory-table" id="windows-{% if key == 'patch_reboot' %}reboots{% else %}{{ key }}{% endif %}">
+          <header class="panel-heading">
+            <h2>{% if key == "scan" %}Detection{% elif key == "install" %}Installation{% else %}{{ title }}{% endif %}</h2>
+            {% if advanced and not read_only %}<a class="outline" href="{% url 'patch-window-new' profile.pk %}?kind={{ key }}">Add window</a>{% endif %}
+          </header>
+          <div class="table-scroll management-table">
+            <table><thead><tr><th>Window</th><th>Recurrence</th><th>Start</th><th>Duration</th><th>Missed window</th><th>Actions</th></tr></thead>
+            <tbody>
+              {% for kind, label, slot in rows %}
+                  <tr>
+                    <th scope="row">{{ label }}{% if not slot.enabled %} · Disabled{% endif %}</th>
+                    <td>{{ slot.recurrence_label }}</td><td>{{ slot.time|default:"—" }}</td>
+                    <td>{% if key == "install" %}{{ slot.duration_minutes }} min{% else %}—{% endif %}</td>
+                    <td>{% if slot.catch_up_minutes %}Catch up within {{ slot.catch_up_minutes }} min{% else %}Skip{% endif %}</td>
+                    <td>{% if advanced and not read_only %}<div class="management-actions"><a href="{% url 'patch-window-edit' profile.pk slot.id %}">Edit</a><a href="{% url 'patch-window-duplicate' profile.pk slot.id %}">Duplicate</a></div>{% else %}—{% endif %}</td>
+                  </tr>
+              {% empty %}<tr><td colspan="6" class="table-empty">No windows configured.</td></tr>{% endfor %}
+            </tbody></table>
+          </div>
+        </section>
+      {% endfor %}
+    </div>
+  {% endif %}
+  <section class="inventory-card patch-review">
+    <h2>Next seven days</h2>
+    <p class="secondary">Estimated start times in {{ schedule_timezone|default:"the profile time zone" }}. Up to 100 occurrences are shown.</p>
+    {% if conflicts %}<h3>Overlapping windows</h3><ul>{% for first, second in conflicts %}<li>{{ first }} · {{ second }}</li>{% endfor %}</ul>{% endif %}
+    {% localtime off %}
+    <ul>{% for instant, window in week %}<li>{{ instant|date:"D j M, H:i T" }} · {{ window.name }}</li>{% empty %}<li>No windows in this period.</li>{% endfor %}</ul>
+    {% endlocaltime %}
+  </section>
+  <script src="{% static 'devices/patch_profile_editor.js' %}" defer></script>
+</div>
+{% endblock %}

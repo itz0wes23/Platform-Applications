@@ -92,9 +92,6 @@ def upload_patch_scan(request):
             scanned_at = None
         if scanned_at is None or timezone.is_naive(scanned_at) or scanned_at > now + timedelta(minutes=5):
             return JsonResponse({"error": "Invalid patch scan time"}, status=400)
-        # A cached task report can be re-sent after a service restart.
-        if devices.filter(patch_scan_at__gt=scanned_at).exists():
-            return JsonResponse({"status": "ok"})
     if set(report) == {"error"} and valid_text(report["error"], 500) and report["error"].strip():
         fields = {"patch_scan_error": report["error"]}
     elif set(report) in ({"updates"}, {"updates", "installed", "reboot"}):
@@ -117,8 +114,12 @@ def upload_patch_scan(request):
     else:
         return JsonResponse({"error": "Invalid patch scan report"}, status=400)
     with transaction.atomic():
-        device_id = devices.values_list("pk", flat=True).first()
-        if device_id is None or not devices.filter(pk=device_id).update(**fields):
+        device = devices.select_for_update(of=("self",)).only("pk", "patch_scan_at").first()
+        if device is None:
             return JsonResponse({"error": "Invalid device credential"}, status=401)
-        finish_scan_job(device_id, scan_id, report.get("error", ""))
+        # Retried task reports can arrive after a newer scheduled scan.
+        if device.patch_scan_at and device.patch_scan_at > scanned_at:
+            return JsonResponse({"status": "ok"})
+        Device.objects.filter(pk=device.pk).update(**fields)
+        finish_scan_job(device.pk, scan_id, report.get("error", ""))
     return JsonResponse({"status": "ok"})

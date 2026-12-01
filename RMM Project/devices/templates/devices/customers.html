@@ -1,0 +1,44 @@
+{% extends "devices/shell.html" %}
+{% block title %}Customers{% endblock %}
+{% block workspace %}
+<div class="page-content customer-management">
+  <header class="page-header"><h1>Customers</h1></header>
+  <div class="management-toolbar">
+    <form method="get" role="search">
+      <label class="visually-hidden" for="customer-search">Search customers</label>
+      <input type="search" id="customer-search" name="q" value="{{ query }}" placeholder="Search customers">
+      <button class="outline" type="submit">Search</button>
+      {% if query %}<a href="{% url 'customers' %}">Clear</a>{% endif %}
+    </form>
+    {% if not shell_scope.customer %}
+      <details class="management-create"{% if form.errors %} open{% endif %}>
+        <summary class="primary">Add customer</summary>
+        <form method="post">{% csrf_token %}{{ form.as_p }}<button class="primary" type="submit">Create customer</button></form>
+      </details>
+    {% endif %}
+  </div>
+
+  <div class="table-scroll management-table management-metrics">
+    <table>
+      <thead><tr><th scope="col">Customer</th><th scope="col">Sites</th><th scope="col">Devices</th><th scope="col">Online</th><th scope="col">Offline</th><th scope="col"><abbr title="Devices with available updates">Updates</abbr></th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+        {% for org in customers %}
+          {% url 'customer-detail' org.pk as detail_url %}
+          <tr>
+            <th scope="row"><a class="management-name" href="{{ detail_url }}">{% include "devices/org_icon.html" with icon="building" only %}{{ org.name }}</a></th>
+            <td><a class="management-count-link" href="{{ detail_url }}?tab=sites" aria-label="Manage sites for {{ org.name }}">{{ org.site_total }}</a></td><td><a class="management-count-link" href="{{ detail_url }}?tab=devices" aria-label="View devices for {{ org.name }}">{{ org.device_total }}</a></td><td>{{ org.device_online }}</td><td>{{ org.device_offline }}</td><td>{{ org.device_updates }}</td>
+            <td><div class="management-actions">
+              <a href="{{ detail_url }}?tab=settings">Edit</a>
+              {% if org != shell_scope.customer or shell_scope.site %}
+                {% include "devices/scope_action.html" with scope_customer=org label="Switch scope" destination="customers" %}
+              {% endif %}
+            </div></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="7" class="table-empty">{% if query %}No customers match your search.{% else %}No customers yet.{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

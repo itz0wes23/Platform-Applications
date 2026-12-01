@@ -19,6 +19,9 @@ WINDOWS_DIR = UPDATER_DIR.parent
 AGENT_SOURCE = WINDOWS_DIR / "core" / "windows_agent.py"
 BUNDLED_FILES = (
     WINDOWS_DIR / "services" / "windows_service.py",
+    WINDOWS_DIR / "services" / "windows_schedule.py",
+    WINDOWS_DIR / "services" / "advanced_patch_schedule.py",
+    WINDOWS_DIR / "services" / "patch_recurrence.py",
     UPDATER_DIR / "windows_updater.py",
     UPDATER_DIR / "release_signature.py",
     WINDOWS_DIR / "core" / "windows_inventory.ps1",
@@ -51,6 +54,7 @@ def build_agent(source_version, version, directory, public_key):
         "--log-level", "WARN", "--onefile", "--console", "--name", "HomelabRmmAgent",
         "--distpath", str(directory / "dist"), "--workpath", str(directory / "build"),
         "--specpath", str(directory),
+        "--collect-all", "tzdata",
     ]
     for name in ("windows_inventory.ps1", "windows_patch_scan.ps1", "windows_patch_install.ps1", "update-public-key.bin"):
         args.extend(["--add-data", f"{directory / name}:."])

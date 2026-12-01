@@ -15,9 +15,15 @@
     <a href="?tab=overview"{% if tab == "overview" %} aria-current="page"{% endif %}>Overview</a>
     <a href="?tab=asset"{% if tab == "asset" %} aria-current="page"{% endif %}>Asset</a>
     <a href="?tab=patches"{% if tab == "patches" %} aria-current="page"{% endif %}>Patches</a>
+    {% if device.platform == "windows" %}<a href="?tab=schedules"{% if tab == "schedules" %} aria-current="page"{% endif %}>Schedules</a>{% endif %}
   </nav>
 
   {% if tab == "overview" %}
+  <section class="inventory-card">
+    <h2>Customer and site</h2>
+    {% if device.customer %}<p><a href="{% url 'customer-detail' device.customer_id %}">{{ device.customer.name }}</a>{% if device.site %} · {{ device.site.name }}{% endif %}</p>{% else %}<p>Unassigned</p>{% endif %}
+    {% include "devices/location_form.html" %}
+  </section>
   <dl class="summary detail-summary">
     <div><dt>Uptime</dt><dd class="summary-text">{{ device.uptime_display }}{% if device.uptime_seconds != None and not device.last_seen > online_cutoff %}<br><small class="secondary">Last reported</small>{% endif %}</dd></div>
     <div><dt>Last check-in</dt><dd class="summary-text">{% if device.last_seen %}{{ device.last_seen|date:"j M Y, H:i:s T" }}{% else %}Never{% endif %}</dd>
@@ -53,6 +59,23 @@
   <section class="inventory-card">
     <h2>Reboot status</h2>
     {% include "devices/reboot_status.html" %}
+    {% if reboot_job %}
+      <p>{{ reboot_job.get_mode_display }} · {% if reboot_status == "restart_requested" %}Restart command issued{% elif reboot_status == "busy" %}Device busy with patching or an agent update{% elif reboot_status == "no_session" %}No signed-in Windows session{% elif reboot_status == "no_response" %}No response to the restart prompt{% else %}{{ reboot_status|capfirst }}{% endif %}</p>
+    {% endif %}
+    {% if can_request_reboot and reboot_status != "queued" and reboot_status != "running" %}
+      <form method="post" action="{% url 'queue-reboot' device.pk %}">
+        {% csrf_token %}
+        <label for="reboot-mode">Restart mode</label>
+        <select id="reboot-mode" name="mode">
+          {% for value, label in reboot_modes %}
+            <option value="{{ value }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+        <button class="outline" type="submit">Request restart</button>
+      </form>
+    {% elif device.platform == "windows" and not can_request_reboot %}
+      <p>Dashboard restarts require Windows Agent v0.2.30 or later and HTTPS or the configured LAN address. Agent v0.2.32 or later can receive requests over LAN HTTP.</p>
+    {% endif %}
   </section>
   {% elif tab == "asset" %}
   {% if device.inventory_at %}
@@ -118,6 +141,8 @@
       <p>Results will appear here after the device completes its first inventory scan.</p>
     </section>
   {% endif %}
+  {% elif tab == "schedules" %}
+    {% include "devices/device_patch_schedules.html" %}
   {% else %}
     {% include "devices/patches.html" %}
   {% endif %}

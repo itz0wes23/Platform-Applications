@@ -1,4 +1,4 @@
-param([switch]$SaveForAgent)
+param([switch]$SaveForAgent, [switch]$Scheduled)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -79,26 +79,38 @@ function Get-AvailableSoftwareUpdates {
     }
 }
 
-if (-not $SaveForAgent) {
-    Get-AvailableSoftwareUpdates | ConvertTo-Json -Depth 5 -Compress
-    return
-}
-
 $failed = $false
 $mutex = [Threading.Mutex]::new($false, 'Global\HomelabRmmWindowsUpdate')
 $held = $false
+$lifecycle = $null
+$lifecycleHeld = $false
 try {
-    try { $held = $mutex.WaitOne(0) }
+    if (-not $Scheduled) {
+        $lifecycle = [Threading.Mutex]::new($false, 'Global\HomelabRmmPatchLifecycle')
+        try { $lifecycleHeld = $lifecycle.WaitOne([TimeSpan]::Zero) }
+        catch [Threading.AbandonedMutexException] { $lifecycleHeld = $true }
+        if (-not $lifecycleHeld) { throw 'Another patch lifecycle is running.' }
+    }
+    try { $held = $mutex.WaitOne($(if ($Scheduled) { [TimeSpan]::FromMinutes(5) } else { [TimeSpan]::Zero })) }
     catch [Threading.AbandonedMutexException] { $held = $true }
-    if (-not $held) { return }
+    if (-not $held) {
+        throw 'Another RMM Windows Update operation is running.'
+    }
     $report = Get-AvailableSoftwareUpdates
 } catch {
     $failed = $true
     $message = $_.Exception.Message
-    $report = @{ error = $message.Substring(0, [Math]::Min(500, $message.Length)) }
+    $report = @{ error = $message.Substring(0, [Math]::Min(500, $message.Length)); error_code = $_.Exception.HResult }
 } finally {
     if ($held) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
+    if ($lifecycleHeld) { $lifecycle.ReleaseMutex() }
+    if ($lifecycle) { $lifecycle.Dispose() }
+}
+if ($failed -and -not $Scheduled) { $report.Remove('error_code') }
+if ($Scheduled -or -not $SaveForAgent) {
+    $report | ConvertTo-Json -Depth 5 -Compress
+    return
 }
 $report.scanned_at = [DateTime]::UtcNow.ToString('o')
 $report.scan_id = [Guid]::NewGuid().ToString()

@@ -1,0 +1,79 @@
+{% extends "devices/shell.html" %}
+{% load static %}
+{% block title %}{% if editing %}{{ profile.name }}{% elif duplicate %}Duplicate patch profile{% else %}Create patch profile{% endif %}{% endblock %}
+{% block workspace %}
+<div class="page-content patch-management">
+  <header class="page-header">
+    <h1>{% if editing %}{{ profile.name }}{% elif duplicate %}Duplicate patch profile{% else %}Create patch profile{% endif %}</h1>
+  </header>
+  {% if read_only %}<p class="secondary">{% if profile.archived_at %}This profile is archived.{% else %}Switch to All Customers to edit this shared profile.{% endif %}</p>{% endif %}
+  {% if duplicate %}<p class="secondary">Copying settings from {{ profile.name }}. The new profile starts without assignments.</p>{% endif %}
+  {% if editing and not read_only %}
+    <div class="management-actions patch-profile-actions"><a href="{% url 'patch-profile-duplicate' profile.pk %}">Duplicate profile</a></div>
+  {% endif %}
+  <form method="post">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {% if operation_error %}<p role="alert" class="patch-notice">{{ operation_error }}</p>{% endif %}
+    <nav class="management-tabs" data-patch-tabs aria-label="Profile sections">
+      {% for key, label, fields in form.sections %}<a href="#profile-{{ key }}" data-patch-tab>{{ label }}</a>{% endfor %}
+      {% if editing %}<a href="{% url 'patch-profile-assignments' profile.pk %}">Assignments</a>{% endif %}
+    </nav>
+    {% for key, label, fields in form.sections %}
+      <fieldset class="inventory-card patch-fields" id="profile-{{ key }}" data-patch-panel{% if read_only %} disabled{% endif %}>
+        <legend>{{ label }}</legend>
+        {% if profile and key == "scan" or profile and key == "install" or profile and key == "reboots" %}
+          <p><a href="{% url 'patch-profile-windows' profile.pk %}#windows-{{ key }}">View and manage scheduling windows</a></p>
+        {% endif %}
+        {% if advanced and key == "scan" or advanced and key == "install" or advanced and key == "reboots" %}
+          <ul>
+          {% for kind, label, slot in window_rows %}
+            {% if kind == key or key == "reboots" and kind == "patch_reboot" or key == "reboots" and kind == "scheduled_reboot" %}
+              <li>{{ label }} · {{ slot.recurrence_label }}{% if slot.time %} · {{ slot.time }}{% endif %}{% if not slot.enabled %} · Disabled{% endif %}</li>
+            {% endif %}
+          {% endfor %}
+          </ul>
+        {% else %}
+        {% if key == "general" %}<p>Operating system · Windows</p>{% endif %}
+        {% if key == "scan" %}<p class="secondary">Detection checks for updates on selected weekdays.</p>{% endif %}
+        {% if key == "reboots" %}<p class="secondary">A patch reboot runs only when the agent reports a patch-related reboot is pending. The independent scheduled reboot runs at its configured time.</p>{% endif %}
+        {% for field in fields %}
+          <div class="patch-field">
+            {% if field.use_fieldset %}<fieldset class="patch-choices"><legend>{{ field.label }}</legend>{{ field }}{{ field.errors }}</fieldset>
+            {% else %}{{ field.label_tag }}{{ field }}{{ field.errors }}{% endif %}
+            {% if field.help_text %}<p class="secondary">{{ field.help_text }}</p>{% endif %}
+          </div>
+        {% endfor %}
+        {% endif %}
+      </fieldset>
+    {% endfor %}
+    {% if summary or archive and review %}
+      <section class="inventory-card patch-review">
+        {% if archive %}<h2>Archive profile</h2><p>Devices assigned this profile will stop receiving its scheduled configuration when their agents check in.</p>
+        {% else %}<h2>Profile summary</h2><p>{{ form.name.value }} · {{ summary.timezone }} · {% if form.enabled.value %}Enabled{% else %}Disabled{% endif %}</p>
+          {% include "devices/patch_schedule_summary.html" with configuration=summary rows=summary_rows %}
+        {% endif %}
+        {% if review %}{% include "devices/patch_impact.html" %}{% endif %}
+      </section>
+    {% endif %}
+    {% if not read_only %}
+      <div class="management-actions patch-profile-actions">
+        {% if review or summary and not editing %}
+          {% if review %}<input type="hidden" name="review" value="{{ review.token }}">{% endif %}
+          {% if archive %}
+            <input type="hidden" name="archive_at" value="{{ archive_at }}">
+            <button class="primary" type="submit" name="intent" value="archive">Confirm archive</button>
+          {% else %}
+            <button class="primary" type="submit" name="commit" value="yes"{% if review.upgrade_required %} disabled{% endif %}>Save profile</button>
+          {% endif %}
+        {% else %}
+          <button class="primary" type="submit">Preview profile</button>
+          {% if editing %}<button class="outline" type="submit" name="intent" value="archive" formnovalidate>Preview archive</button>{% endif %}
+        {% endif %}
+        <a href="{% url 'patch-profiles' %}">Back to profiles</a>
+      </div>
+    {% endif %}
+  </form>
+  <script src="{% static 'devices/patch_profile_editor.js' %}" defer></script>
+</div>
+{% endblock %}

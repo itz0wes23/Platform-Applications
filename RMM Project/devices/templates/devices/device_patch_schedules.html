@@ -1,0 +1,44 @@
+{% load tz %}
+{% with row=patch_schedule %}
+  <section class="inventory-card">
+    <h2>Effective patch profile</h2>
+    <dl class="patch-detail-grid">
+      <div><dt>Profile</dt><dd>{% if row.effective.profile_id %}<a href="{% url 'patch-profile-edit' row.effective.profile_id %}">{{ row.effective.profile_name }}</a>{% else %}None{% endif %}</dd></div>
+      <div><dt>Assignment</dt><dd>{{ row.effective.status_label }}</dd></div>
+      <div><dt>Source</dt><dd>{{ row.source }}</dd></div>
+      <div><dt>Device override</dt><dd>{% if row.effective.source.level == "device" %}{{ row.effective.status_label }}{% else %}None{% endif %}</dd></div>
+      <div><dt>Device class</dt><dd>{{ device.get_patch_device_class_display|default:"Unclassified" }}</dd></div>
+      <div><dt>Agent configuration</dt><dd>{% include "devices/patch_delivery.html" %}</dd></div>
+    </dl>
+    <div class="management-actions">
+      {% if device.platform == "windows" %}<a class="outline" href="{% url 'device-patch-assignment' device.pk %}">Manage assignment</a>{% endif %}
+      <a href="{% url 'run-history' %}?device={{ device.pk }}">View patch history</a>
+    </div>
+  </section>
+  <section class="inventory-card">
+    <h2>Last scheduled result</h2>
+    {% if row.last_run %}
+      <p><a href="{% url 'scheduled-run' row.last_run.pk %}">{{ row.last_run.result.window_name|default:row.last_run.kind }} · {{ row.last_run.status|capfirst }}</a>
+      · {{ row.last_run.finished_at|date:"j M Y, H:i:s T" }}</p>
+      {% if row.last_run.result.message %}<p>{{ row.last_run.result.message }}</p>{% endif %}
+      {% if row.last_run.result.maintenance_overrun %}<p class="patch-notice">Installation exceeded its maintenance window.</p>{% endif %}
+    {% else %}<p>No scheduled results received.</p>{% endif %}
+  </section>
+  <section class="inventory-card">
+    <h2>Configured schedule</h2>
+    {% if row.effective.configuration.timezone %}<p>Time zone · {{ row.effective.configuration.timezone }}</p>{% endif %}
+    {% include "devices/patch_schedule_summary.html" with configuration=row.effective.configuration rows=row.schedules %}
+    {% if row.upcoming %}
+      <h3>Upcoming windows</h3>
+      <p class="secondary">Estimated from the current configuration.</p>
+      {% localtime off %}
+      <ul>
+        {% if row.upcoming.scan %}<li>Detection · {{ row.upcoming.scan|date:"j M Y, H:i T" }}</li>{% endif %}
+        {% if row.upcoming.install %}<li>Installation · {{ row.upcoming.install|date:"j M Y, H:i T" }}</li>{% endif %}
+        {% if row.upcoming.patch_reboot %}<li>Patch reboot if required · {{ row.upcoming.patch_reboot|date:"j M Y, H:i T" }}</li>{% endif %}
+        {% if row.upcoming.scheduled_reboot %}<li>Independent reboot · {{ row.upcoming.scheduled_reboot|date:"j M Y, H:i T" }}</li>{% endif %}
+      </ul>
+      {% endlocaltime %}
+    {% endif %}
+  </section>
+{% endwith %}

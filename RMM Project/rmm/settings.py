@@ -14,11 +14,12 @@ if proxy_hostname:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
-RMM_DASHBOARD_VERSION = "0.2.28"
-RMM_WINDOWS_AGENT_VERSION = "0.2.28"
+RMM_DASHBOARD_VERSION = "0.2.35"
+RMM_WINDOWS_AGENT_VERSION = "0.2.35"
 ROOT_URLCONF = "rmm.urls"
 INSTALLED_APPS = [
     "django.contrib.auth",
+    "django.contrib.messages",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.staticfiles",
@@ -32,12 +33,17 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 TEMPLATES = [{
     "BACKEND": "django.template.backends.django.DjangoTemplates",
     "APP_DIRS": True,
-    "OPTIONS": {"context_processors": ["django.template.context_processors.request"]},
+    "OPTIONS": {"context_processors": [
+        "django.template.context_processors.request",
+        "django.contrib.messages.context_processors.messages",
+        "devices.navigation.shell_context",
+    ]},
 }]
 DATABASES = {"default": {
     "ENGINE": "django.db.backends.postgresql",

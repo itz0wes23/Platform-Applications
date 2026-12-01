@@ -1,0 +1,44 @@
+{% extends "devices/shell.html" %}
+{% block title %}Scheduled run{% endblock %}
+{% block workspace %}
+<div class="page-content">
+  <a href="{% url 'run-history' %}">Run history</a>
+  <header class="page-header"><h1>{{ run.device.hostname }} · {{ run.kind|capfirst }}</h1></header>
+  <p>{{ run.status|capfirst }} · {{ run.started_at|date:"j M Y H:i:s T"|default:"Did not start" }} · Recorded {{ run.finished_at|date:"j M Y H:i:s T" }}</p>
+  {% if run.scheduled_for %}
+    <dl class="patch-detail-grid">
+      <div><dt>Profile</dt><dd>{{ run.result.profile_name }} · v{{ run.configuration_version }}</dd></div>
+      <div><dt>Window</dt><dd>{{ run.result.window_name }}</dd></div>
+      <div><dt>Scheduled start</dt><dd>{{ run.scheduled_for|date:"j M Y H:i:s T" }}</dd></div>
+      <div><dt>Duration</dt><dd>{{ run.result.duration_seconds|default_if_none:"—" }} seconds</dd></div>
+      <div><dt>Execution ID</dt><dd>{{ run.run_id }}</dd></div>
+      <div><dt>Window ID</dt><dd>{{ run.window_id }}</dd></div>
+      <div><dt>Detected / installed / failed</dt><dd>{{ run.result.updates_detected|default:"0" }} / {{ run.result.updates_installed|default:"0" }} / {{ run.result.updates_failed|default:"0" }}</dd></div>
+    </dl>
+  {% endif %}
+  {% if run.result.message %}<p>{{ run.result.message }}</p>{% endif %}
+  {% if run.result.reboot_required %}<p>Patch restart required after this run.</p>{% endif %}
+  {% if run.result.maintenance_overrun %}<p class="patch-notice">An installation continued beyond the maintenance window.</p>{% endif %}
+  {% if run.result.stages %}
+    <h2>Lifecycle stages</h2>
+    <div class="table-scroll management-table">
+      <table><thead><tr><th>Stage</th><th>Status</th><th>Started (UTC)</th><th>Finished (UTC)</th><th>Seconds</th><th>Code / details</th></tr></thead>
+      <tbody>{% for stage in run.result.stages %}
+        <tr><th scope="row">{{ stage.label }}{% if stage.update_id %}<div class="secondary">{{ stage.update_id }} · rev {{ stage.revision }}</div>{% endif %}</th>
+        <td>{{ stage.status|capfirst }}</td><td>{{ stage.started_at }}</td><td>{{ stage.finished_at }}</td>
+        <td>{{ stage.duration_seconds }}</td><td>{% if stage.code != None %}{{ stage.code }} · {% endif %}{{ stage.message }}{% if stage.required != None %}Restart required: {{ stage.required|yesno:"Yes,No" }}{% endif %}</td></tr>
+      {% endfor %}</tbody></table>
+    </div>
+  {% endif %}
+  {% if run.kind == "install" and run.result.patches %}
+    <table><thead><tr><th>Patch</th><th>Outcome</th><th>Time</th><th>Details</th></tr></thead>
+    <tbody>{% for patch in run.result.patches %}<tr><td>{{ patch.title }}</td><td>{{ patch.status }}</td><td>{{ patch.completed_at }}</td><td>{{ patch.message }}{% if patch.hresult %} · HRESULT {{ patch.hresult }}{% endif %}</td></tr>{% endfor %}</tbody></table>
+  {% endif %}
+  {% if run.result.snapshot %}
+    <h2>Missing patches at scan time</h2>
+    <ul>{% for patch in run.result.snapshot.updates %}<li>{{ patch.title }}{% if patch.kb %} · {{ patch.kb|join:", " }}{% endif %}</li>{% empty %}<li>No missing software updates.</li>{% endfor %}</ul>
+    <h2>Installed patches at scan time</h2>
+    <ul>{% for patch in run.result.snapshot.installed %}<li>{{ patch.title }} · {{ patch.installed_at|default:"Installation time unavailable" }}</li>{% empty %}<li>No installed updates reported.</li>{% endfor %}</ul>
+  {% endif %}
+</div>
+{% endblock %}

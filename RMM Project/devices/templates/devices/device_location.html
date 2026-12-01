@@ -1,0 +1,9 @@
+{% extends "devices/shell.html" %}
+{% block title %}Move device{% endblock %}
+{% block workspace %}
+<div class="page-content">
+  <a class="back-link" href="{% url 'device-detail' device.pk %}">Back to {{ device.hostname }}</a>
+  <header class="page-header"><h1>Move {{ device.hostname }}</h1></header>
+  {% include "devices/location_form.html" %}
+</div>
+{% endblock %}

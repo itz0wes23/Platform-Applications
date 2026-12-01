@@ -2,7 +2,6 @@ import json
 from datetime import timedelta
 from uuid import UUID
 
-from django.contrib.admin.views.decorators import staff_member_required
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -14,6 +13,7 @@ from django.views.decorators.http import require_POST
 from agent.windows.updater.release_signature import version_parts
 
 from .models import Device, PatchInstallJob
+from .scope import scoped_devices, staff_required
 from .patch_jobs import DISPATCHER_TIMEOUT
 
 MAX_PATCHES = 20
@@ -54,11 +54,11 @@ def expire_installs(device):
     ).update(status="failed", error="No installation result was received within two hours. Scan the device before retrying.", finished_at=timezone.now())
 
 
-@staff_member_required(login_url="login")
+@staff_required
 @require_POST
 def queue_patch_install(request, pk):
     with transaction.atomic():
-        device = get_object_or_404(Device.objects.select_for_update(), pk=pk)
+        device = get_object_or_404(scoped_devices(request, Device.objects.select_for_update()), pk=pk)
         expire_installs(device)
         blocker = patch_install_blocker(device)
         if blocker:

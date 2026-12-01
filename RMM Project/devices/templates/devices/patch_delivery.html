@@ -1,0 +1,9 @@
+<div><strong>{{ row.delivery }}</strong></div>
+{% if row.state.apply_error %}<div class="patch-notice">{{ row.state.apply_error }}</div>{% endif %}
+{% if row.state.delivered_at %}
+  <div class="secondary">Offered v{{ row.state.delivered_version }} · {{ row.state.delivered_at|date:"j M, H:i T" }}</div>
+  {% if row.state.acknowledged_at %}<div class="secondary">Saved v{{ row.state.acknowledged_version }} · {{ row.state.acknowledged_at|date:"j M, H:i T" }}</div>{% endif %}
+  {% if row.state.applied_version == row.state.delivered_version and row.state.applied_at %}
+    <div class="secondary">Applied v{{ row.state.applied_version }} · {{ row.state.applied_at|date:"j M Y, H:i T" }}</div>
+  {% else %}<div class="secondary">Application unconfirmed</div>{% endif %}
+{% endif %}

@@ -1,0 +1,68 @@
+{% extends "devices/shell.html" %}
+{% block title %}Patch Schedules{% endblock %}
+{% block workspace %}
+<div class="page-content">
+  <header class="page-header"><h1>Windows patch schedules</h1></header>
+  <p>{{ profile.name|default:"Legacy Windows Patch Policy" }} · {{ time_zone }}. {% if read_only %}Switch to All Customers to edit the legacy schedule.{% else %}Leave a time blank to disable that schedule.{% endif %}</p>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if preview %}
+    <section class="inventory-card" aria-labelledby="impact-heading">
+      <h2 id="impact-heading">Assignment preview</h2>
+      <p>{{ preview.changed|length }} affected · {{ preview.newly_managed }} newly managed · {{ preview.changing_profiles }} changing profiles · {{ preview.newly_unmanaged }} becoming unmanaged · {{ preview.overridden }} overridden</p>
+      {% for device, impact, previous_schedules, proposed_schedules in preview_rows %}
+        <details>
+          <summary>{{ device.hostname }} · {{ impact.before.status_label }} → {{ impact.after.status_label }}</summary>
+          <p>Previous schedules{% if impact.before.configuration.timezone %} ({{ impact.before.configuration.timezone }}){% endif %}</p>
+          {% include "devices/patch_schedule_summary.html" with configuration=impact.before.configuration rows=previous_schedules %}
+          <p>Proposed schedules{% if impact.after.configuration.timezone %} ({{ impact.after.configuration.timezone }}){% endif %}</p>
+          {% include "devices/patch_schedule_summary.html" with configuration=impact.after.configuration rows=proposed_schedules %}
+        </details>
+      {% endfor %}
+    </section>
+  {% endif %}
+  <form method="post">
+    {% csrf_token %}
+    <fieldset class="inventory-card"{% if read_only %} disabled{% endif %}>
+      <legend>Windows devices</legend>
+      {% for device, effective, protected in device_rows %}
+        <p><label><input type="checkbox" name="device" value="{{ device.pk }}"{% if device.pk in selected %} checked{% endif %}{% if protected %} disabled{% endif %}> {{ device.hostname }}</label>
+          · {{ effective.status_label }}{% if effective.source %} ({{ effective.source.level }}){% endif %}
+          · Agent {{ device.agent_version|default:"unknown" }}
+          {% with delivery=device.devicepatchconfiguration %}
+            {% if delivery.delivered_at %}
+              · Last offered v{{ delivery.delivered_version }}
+              · Last acknowledged {{ delivery.acknowledged_version|default_if_none:"pending" }}
+              {% if delivery.applied_at %} · Confirmed applied v{{ delivery.applied_version }}{% else %} · Application unconfirmed{% endif %}
+            {% elif device.patch_policy_seen_at %}
+              · Agent reported v{{ device.patch_policy_seen_version }} · {{ device.patch_policy_seen_at|date:"j M Y H:i T" }}
+            {% endif %}
+          {% endwith %}
+          {% if device.patch_policy_pending_reboot %} · Patch reboot pending{% endif %}</p>
+      {% empty %}<p>No Windows devices enrolled.</p>{% endfor %}
+    </fieldset>
+    <fieldset class="inventory-card"{% if read_only %} disabled{% endif %}>
+      <legend>Eligible patches</legend>
+      <label><input type="radio" name="scope" value="security"{% if scope != "software" %} checked{% endif %}> Security updates</label>
+      <label><input type="radio" name="scope" value="software"{% if scope == "software" %} checked{% endif %}> All offered software updates</label>
+    </fieldset>
+    {% for kind, label, schedule in schedules %}
+      <fieldset class="inventory-card"{% if read_only %} disabled{% endif %}>
+        <legend>{{ label }}</legend>
+        <label>Time <input type="time" name="{{ kind }}" value="{{ schedule.time }}"></label>
+        {% for value, day in days %}<label><input type="checkbox" name="{{ kind }}_day" value="{{ value }}"{% if value in schedule.days %} checked{% endif %}> {{ day }}</label>{% endfor %}
+      </fieldset>
+    {% endfor %}
+    {% if not read_only %}
+      {% if preview %}
+        <input type="hidden" name="preview" value="{{ preview.token }}">
+        {% if preview.unattended %}
+          <p><label><input type="checkbox" name="confirm" value="yes" required> Apply these unattended schedules to the affected devices. Scheduled restarts can close unsaved work.</label></p>
+        {% endif %}
+        <button type="submit" class="primary">Apply changes</button>
+      {% else %}
+        <button type="submit" class="primary">Preview changes</button>
+      {% endif %}
+    {% endif %}
+  </form>
+</div>
+{% endblock %}

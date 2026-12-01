@@ -2,10 +2,9 @@ import json
 from datetime import timedelta
 from uuid import UUID
 
-from django.contrib.admin.views.decorators import staff_member_required
 from django.db import transaction
 from django.http import JsonResponse
-from django.shortcuts import get_object_or_404, redirect
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -14,6 +13,7 @@ from django.views.decorators.http import require_POST
 from agent.windows.updater.release_signature import version_parts
 
 from .models import Device, PatchScanJob
+from .scope import scoped_devices, staff_required
 
 SCAN_TIMEOUT = timedelta(minutes=15)
 DISPATCHER_TIMEOUT = timedelta(minutes=3)
@@ -44,19 +44,47 @@ def next_scan_job(device_id):
     return PatchScanJob.objects.filter(device_id=device_id, status="queued").values_list("pk", flat=True).first()
 
 
-@staff_member_required(login_url="login")
+@staff_required
 @require_POST
 def queue_patch_scan(request, pk):
     with transaction.atomic():
-        device = get_object_or_404(Device.objects.select_for_update(), pk=pk)
-        if not supports_scan_jobs(device):
-            return JsonResponse({"error": "Update the Windows agent to v0.2.19 to request a scan."}, status=409)
-        if not dispatcher_ready(device):
-            return JsonResponse({"error": "The Windows scan dispatcher has not checked in recently."}, status=409)
-        expire_scan_jobs(device.pk)
-        if not device.patch_scan_jobs.filter(status__in=("queued", "running")).exists():
-            PatchScanJob.objects.create(device=device)
+        device = get_object_or_404(scoped_devices(request, Device.objects.select_for_update()), pk=pk)
+        result, blocked = request_scan(device)
+        if blocked:
+            return JsonResponse({"error": result}, status=409)
     return redirect(reverse("device-detail", args=[pk]) + "?tab=patches")
+
+
+def request_scan(device):
+    if not supports_scan_jobs(device):
+        return "Update the Windows agent to v0.2.19 to request a scan.", True
+    if not dispatcher_ready(device):
+        return "The Windows scan dispatcher has not checked in recently.", True
+    expire_scan_jobs(device.pk)
+    if device.patch_scan_jobs.filter(status__in=("queued", "running")).exists():
+        return "A scan is already queued or running.", False
+    PatchScanJob.objects.create(device=device)
+    return "Scan queued.", False
+
+
+@staff_required
+@require_POST
+def queue_bulk_patch_scan(request):
+    selected = request.POST.getlist("device")
+    if not selected or any(not pk.isascii() or not pk.isdecimal() or len(pk) > 19 for pk in selected):
+        return render(request, "devices/bulk_scan.html", {"error": "Select one or more devices."}, status=400)
+    device_ids = list(dict.fromkeys(int(pk) for pk in selected))
+    results = []
+    devices = scoped_devices(request, Device.objects.select_for_update())
+    for pk in device_ids:
+        with transaction.atomic():
+            device = devices.filter(pk=pk).first()
+            if device is None:
+                results.append((f"Device {pk}", "Device is unavailable."))
+            else:
+                result, _ = request_scan(device)
+                results.append((device.hostname, result))
+    return render(request, "devices/bulk_scan.html", {"results": results})
 
 
 @csrf_exempt

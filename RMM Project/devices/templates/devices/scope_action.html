@@ -1,0 +1,6 @@
+<form class="scope-action" method="post" action="{% url 'change-scope' %}">
+  {% include "devices/scope_fields.html" %}
+  <input type="hidden" name="customer" value="{{ scope_customer.pk }}">
+  <input type="hidden" name="site" value="{{ scope_site.pk }}">
+  <button class="link-button" type="submit">{{ label }}</button>
+</form>

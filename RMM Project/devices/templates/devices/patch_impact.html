@@ -1,0 +1,35 @@
+<h2>Assignment impact</h2>
+<ul class="patch-impact-counts">
+  <li><strong>{{ review.changed|length }}</strong> affected</li>
+  <li><strong>{{ review.newly_managed }}</strong> newly managed</li>
+  <li><strong>{{ review.changing_profiles }}</strong> changing profiles</li>
+  <li><strong>{{ review.newly_unmanaged }}</strong> becoming unmanaged</li>
+  <li><strong>{{ review.overridden }}</strong> with overrides</li>
+</ul>
+{% if preview_rows %}
+  <div class="table-scroll management-table">
+    <table>
+      <thead><tr><th scope="col">Device</th><th scope="col">Current configuration</th><th scope="col">Proposed configuration</th></tr></thead>
+      <tbody>{% for row in preview_rows %}
+        <tr>
+          <th scope="row">{{ row.name }}{% if row.impact.overridden %}<div class="secondary">Existing override preserved</div>{% endif %}</th>
+          <td>{{ row.impact.before.status_label }}{% if row.impact.before.profile_name %} · {{ row.impact.before.profile_name }}{% endif %}{% if row.impact.before.source %} · {{ row.impact.before.source.level|capfirst }}{% endif %}
+            {% if row.impact.before.configuration.timezone %}<div class="secondary">{{ row.impact.before.configuration.timezone }}</div>{% endif %}
+            {% include "devices/patch_schedule_summary.html" with configuration=row.impact.before.configuration rows=row.before %}
+          </td>
+          <td>{{ row.impact.after.status_label }}{% if row.impact.after.profile_name %} · {{ row.impact.after.profile_name }}{% endif %}{% if row.impact.after.source %} · {{ row.impact.after.source.level|capfirst }}{% endif %}
+            {% if row.impact.after.configuration.timezone %}<div class="secondary">{{ row.impact.after.configuration.timezone }}</div>{% endif %}
+            {% include "devices/patch_schedule_summary.html" with configuration=row.impact.after.configuration rows=row.after %}
+          </td>
+        </tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+{% endif %}
+{% if review.upgrade_required %}
+  <h3>Agent upgrades required before this change</h3>
+  <p>Upgrade these devices or assign them a compatible profile before continuing. Their current schedules stay in place.</p>
+  <ul>{% for device in review.upgrade_required %}<li><a href="{% url 'device-detail' device.pk %}">{{ device.hostname }}</a> · {{ device.agent_version|default:"Version unknown" }}</li>{% endfor %}</ul>
+{% elif review.unattended %}
+  <p><label><input type="checkbox" name="confirm" value="yes" required> Confirm unattended installations or automatic reboots for this change.</label></p>
+{% endif %}
